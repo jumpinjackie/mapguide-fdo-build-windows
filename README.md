@@ -107,6 +107,19 @@ lags the change would otherwise reintroduce the failure without a word. "Derive 
 healthy report; "rewritten" and "stale" mean the working copy needs the fix, and a stale path is
 additionally called out, since only `-MapGuideVersion` rewrites them.
 
+The other way a version reaches `MgDev` is as a **default**. `MgDev/cmake_package.sh` lays its deb
+packages out under `/usr/local/mapguideopensource-<version>` and resolves their library dependencies
+against `/usr/local/fdo-<version>`, from variables that fall back to a literal when the caller passes
+neither `--mg-ver` nor `--fdo-ver`. That default is a carrier, and the quietest kind: the 4.0.1 bump
+left it naming 4.0.0, the packaging then failed its own "is the tree there?" check, the callers at the
+time ignored the exit status, and the ubuntu installer was produced with no MapGuide packages in it at
+all — an empty `/usr/local/mapguideopensource-<version>` whose first configuration `sed` failed. The
+Linux build now passes the version and fails its own build if the packages carry another one, so a
+stale default only bites a *hand-run* of that script, which is exactly the run nobody re-checks. Those
+literals are therefore restamped with the rest of the tree (`$SourceDefaultCarriers`), each one taking
+its product's target version; a literal the script can no longer find is reported rather than skipped,
+because that means the file was restructured and the pattern needs bringing back in step.
+
 Which FDO files carry the version is not guessed and not searched for at run time: the carrier list
 is captured in the script, taken from the commit that bumped FDO's baseline to 4.2 (r7529,
 "Ticket #926: Update FDO Trunk version to 4.2"), extended with what was added afterwards and cut

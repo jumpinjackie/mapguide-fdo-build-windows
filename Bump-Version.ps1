@@ -51,6 +51,17 @@
     rewrites a path that a stale working copy still pins to another version. See
     $MapGuideInstallPathPaths.
 
+    A source-tree script can also carry a version as a *default* rather than a
+    path, and those defaults are restamped too. MgDev\cmake_package.sh falls back to a
+    literal MapGuide and FDO version when the caller passes neither --mg-ver nor
+    --fdo-ver, and lays the deb packages out under the install prefix for it; the
+    4.0.1 bump left that default at 4.0.0, the packaging failed, its exit status
+    was not checked, and the ubuntu installer was produced with no MapGuide
+    packages in it. The Linux build now passes the version and fails its own build
+    if the packages carry another one, so a stale default only affects a hand-run
+    of the script - which is the run nobody re-checks, hence this second list. See
+    $SourceDefaultCarriers.
+
 .PARAMETER MapGuideVersion
     The exact MapGuide version to stamp, e.g. 4.0.1.0. The tree is stamped with
     all four components, so the .rc files, Common\ProductVersion.h and the
@@ -81,7 +92,9 @@
 
     The MgDev install-path files are checked on every run rather than only under
     -Scan, because they are four files and the check is a regex over each: a path
-    pinned to a version this run does not target is reported either way.
+    pinned to a version this run does not target is reported either way. The
+    source-tree version defaults are checked the same way, and a default whose
+    literal the script can no longer find is reported rather than skipped.
 
 .EXAMPLE
     .\Bump-Version.ps1 -MapGuideVersion 4.0.1.0 -FdoVersion 4.2.1.0
@@ -161,6 +174,31 @@ $MapGuideInstallPathPaths = @(
     'UnitTest\run_server_tests.sh',
     'UnitTest\run_web_tests.sh',
     'prepare_test_pack.sh'
+)
+
+# The version *defaults* that source-tree scripts carry, and so have to follow a bump.
+#
+# MgDev\cmake_package.sh lays its deb packages out under /usr/local/mapguideopensource-<version> and
+# resolves their library dependencies against /usr/local/fdo-<version>, both from variables that
+# default to a literal when the caller names neither switch. That default is a carrier: the 4.0.1
+# bump left it naming 4.0.0, the packaging then failed its own "is the tree there?" check, and
+# because the only callers at the time ignored the exit status the build produced an installer with
+# no MapGuide packages in it at all. The Linux build now passes the version and fails its own build
+# if the packages carry another one, so a stale default bites only a hand-run - which is exactly the
+# run nobody re-checks, so it is restamped here with the rest of the tree.
+#
+# Each row names the product whose target version its literal takes, and a regex with one capture
+# group around the text that precedes it. A file that no longer matches is reported as "missing"
+# rather than skipped: that is the file having been restructured, and the pattern needs bringing
+# back in step or the default goes back to drifting unobserved.
+$SourceDefaultCarriers = @(
+    [pscustomobject]@{
+        Path = 'MgDev\cmake_package.sh'
+        Rows = @(
+            [pscustomobject]@{ Name = 'MG_VER'; Product = 'MapGuide'; Switch = '-MapGuideVersion'; Regex = '(?m)^(MG_VER=)\d+\.\d+\.\d+' }
+            [pscustomobject]@{ Name = 'FDO_VER'; Product = 'FDO'; Switch = '-FdoVersion'; Regex = '(?m)^(FDO_VER=)\d+\.\d+\.\d+' }
+        )
+    }
 )
 
 # Binary content, skipped by -Scan.
@@ -722,6 +760,81 @@ function Update-MapGuideInstallPaths {
     return $results
 }
 
+function Get-SourceDefaultLiteral {
+    # The three-component spelling a default is written with: the MapGuide install prefix and the FDO
+    # library directory both take major.minor.point, never the fourth component. $null means this run
+    # has no target for that product, so its default cannot be judged - not that it is correct.
+    param($Target, [string]$Product)
+    if (-not $Target) { return $null }
+    if ($Product -eq 'FDO') { return $Target.Short }
+    return $Target.Base
+}
+
+function Update-SourceDefaults {
+    # Restamps the version defaults in $SourceDefaultCarriers to the versions this run targets. Only a
+    # product whose version was requested is rewritten, so -FdoVersion alone reports the MapGuide
+    # default as stale instead of silently editing MgDev. The file is written once, and only when
+    # every row that needed it could be rewritten.
+    param(
+        [pscustomobject]$MapGuideTarget,
+        [pscustomobject]$FdoTarget,
+        [bool]$ApplyMapGuide,
+        [bool]$ApplyFdo
+    )
+
+    $results = New-Object System.Collections.ArrayList
+    foreach ($carrier in $SourceDefaultCarriers) {
+        $path = Join-Path $RepoRoot $carrier.Path
+        if (-not (Test-Path -LiteralPath $path)) {
+            [void]$results.Add([pscustomobject]@{ Path = $carrier.Path; Name = '(file)'; Product = ''; Switch = ''; State = 'absent'; From = $null; To = $null })
+            continue
+        }
+
+        $file = Read-TextFile -Path $path
+        $text = $file.Text
+        $pending = New-Object System.Collections.ArrayList
+        foreach ($row in $carrier.Rows) {
+            $apply = if ($row.Product -eq 'FDO') { $ApplyFdo } else { $ApplyMapGuide }
+            $target = if ($row.Product -eq 'FDO') { $FdoTarget } else { $MapGuideTarget }
+            $to = Get-SourceDefaultLiteral -Target $target -Product $row.Product
+
+            $match = [regex]::Match($text, $row.Regex)
+            if (-not $match.Success) {
+                [void]$results.Add([pscustomobject]@{ Path = $carrier.Path; Name = $row.Name; Product = $row.Product; Switch = $row.Switch; State = 'missing'; From = $null; To = $to })
+                continue
+            }
+            $from = [regex]::Match($match.Value, '\d+\.\d+\.\d+').Value
+            if (-not $to) {
+                [void]$results.Add([pscustomobject]@{ Path = $carrier.Path; Name = $row.Name; Product = $row.Product; Switch = $row.Switch; State = 'unknown'; From = $from; To = $null })
+                continue
+            }
+            if ($from -eq $to) {
+                [void]$results.Add([pscustomobject]@{ Path = $carrier.Path; Name = $row.Name; Product = $row.Product; Switch = $row.Switch; State = 'current'; From = $from; To = $to })
+                continue
+            }
+            if (-not $apply) {
+                [void]$results.Add([pscustomobject]@{ Path = $carrier.Path; Name = $row.Name; Product = $row.Product; Switch = $row.Switch; State = 'stale'; From = $from; To = $to })
+                continue
+            }
+
+            $text = [regex]::Replace($text, $row.Regex, "`${1}$to")
+            $result = [pscustomobject]@{ Path = $carrier.Path; Name = $row.Name; Product = $row.Product; Switch = $row.Switch; State = 'rewritten'; From = $from; To = $to }
+            [void]$pending.Add($result)
+            [void]$results.Add($result)
+        }
+
+        if ($pending.Count -gt 0) {
+            $written = $PSCmdlet.ShouldProcess($path, "set the version defaults to this bump")
+            if ($written) { Save-TextFile -Path $path -Text $text -Encoding $file.Encoding }
+            foreach ($result in $pending) {
+                if (-not $written) { $result.State = 'planned' }
+                Write-Verbose "  $($result.State) $($carrier.Path) $($result.Name): $($result.From) -> $($result.To)"
+            }
+        }
+    }
+    return $results
+}
+
 function Update-InstallerFdoVersion {
     param([pscustomobject]$Current, [pscustomobject]$Target)
 
@@ -780,6 +893,7 @@ Write-Field 'FDO trees' ($FdoTrees -join ', ')
 Write-Field 'FDO carrier files' ("$($FdoVersionPaths.Count) per tree (captured list)")
 Write-Field 'MapGuide stamp' $(if ($SkipMapGuideStamp) { 'skipped (-SkipMapGuideStamp)' } else { 'MgDev\updateversion.vbs + MgDev\stampassemblies.bat' })
 Write-Field 'MapGuide install paths' ("$($MapGuideInstallPathPaths.Count) MgDev file(s) checked for a pinned /usr/local/mapguideopensource tree")
+Write-Field 'Source-tree defaults' ("$(@($SourceDefaultCarriers | ForEach-Object { $_.Rows }).Count) version default(s) in $($SourceDefaultCarriers.Count) script(s)")
 Write-Field 'Deep scan' $(if ($Scan) { 'yes (-Scan)' } else { 'no (-Scan to verify the list)' })
 Write-Field 'Installer' $InstallerWxs
 if ($WhatIfPreference) {
@@ -968,6 +1082,42 @@ if ($stale.Count -gt 0) {
     Write-Note 'or run the version those files name, before building the test pack.' ([ConsoleColor]::Yellow)
 }
 
+# The version defaults that source-tree scripts fall back to, restamped with the same rule as the
+# install paths: a product whose version was requested is rewritten, the other is reported as stale.
+$sourceDefaultResults = @(Update-SourceDefaults -MapGuideTarget $targetMapGuide -FdoTarget $targetFdo `
+        -ApplyMapGuide ([bool]$MapGuideVersion) -ApplyFdo ([bool]$FdoVersion))
+$defaultsRewritten = @($sourceDefaultResults | Where-Object { $_.State -eq 'rewritten' })
+$defaultsPlanned = @($sourceDefaultResults | Where-Object { $_.State -eq 'planned' })
+$defaultsStale = @($sourceDefaultResults | Where-Object { $_.State -eq 'stale' })
+$defaultsUnchanged = @($sourceDefaultResults | Where-Object { $_.State -eq 'current' })
+$defaultsUnjudged = @($sourceDefaultResults | Where-Object { $_.State -eq 'unknown' })
+# A file that is not in this working copy is not a problem - the working copy may predate it - but a
+# literal the pattern no longer finds is: the script has stopped seeing a default that a hand-run
+# still uses, which is the failure this list exists to prevent.
+$defaultsNotFound = @($sourceDefaultResults | Where-Object { $_.State -eq 'missing' -or $_.State -eq 'absent' })
+$defaultsUnseen = @($sourceDefaultResults | Where-Object { $_.State -eq 'missing' })
+$defaultsColor = if ($defaultsUnseen.Count -gt 0) { [ConsoleColor]::Yellow } elseif ($defaultsStale.Count -gt 0) { [ConsoleColor]::Yellow } elseif ($defaultsRewritten.Count -gt 0) { [ConsoleColor]::Green } elseif ($defaultsPlanned.Count -gt 0) { [ConsoleColor]::Cyan } else { [ConsoleColor]::Gray }
+$defaultsDetail = "{0} default(s); {1} rewritten; {2} already the target; {3} stale; {4} not found; {5} no target this run" -f `
+    $sourceDefaultResults.Count, $defaultsRewritten.Count, $defaultsUnchanged.Count, $defaultsStale.Count, $defaultsNotFound.Count, $defaultsUnjudged.Count
+if ($defaultsPlanned.Count -gt 0) { $defaultsDetail += "; $($defaultsPlanned.Count) would be rewritten" }
+Write-Field 'Source-tree defaults' $defaultsDetail $defaultsColor
+foreach ($result in @($defaultsRewritten) + @($defaultsPlanned) + @($defaultsStale) + @($defaultsUnchanged) + @($defaultsUnjudged) + @($defaultsNotFound)) {
+    $product = $result.Product
+    switch ($result.State) {
+        'rewritten' { Write-Note ("  {0}  {1} {2} -> {3}" -f $result.Path, $result.Name, $result.From, $result.To) ([ConsoleColor]::Green) }
+        'planned' { Write-Note ("  {0}  {1} {2} -> {3} (not written: -WhatIf)" -f $result.Path, $result.Name, $result.From, $result.To) ([ConsoleColor]::Cyan) }
+        'current' { Write-Note ("  {0}  {1} {2} (already the target)" -f $result.Path, $result.Name, $result.From) }
+        'stale' { Write-Note ("  {0}  {1} {2} -> {3} (not rewritten: no {4})" -f $result.Path, $result.Name, $result.From, $result.To, $result.Switch) ([ConsoleColor]::Yellow) }
+        'unknown' { Write-Note ("  {0}  {1} {2} (no {3} version to compare against)" -f $result.Path, $result.Name, $result.From, $product) }
+        'missing' { Write-Note ("  {0}  no {1} default found - the file no longer looks like the pattern" -f $result.Path, $result.Name) ([ConsoleColor]::Yellow) }
+        'absent' { Write-Note ("  {0}  not present in this working copy" -f $result.Path) }
+    }
+}
+if ($defaultsUnseen.Count -gt 0) {
+    Write-Note 'A source-tree default could not be found. Check the pattern in $SourceDefaultCarriers against' ([ConsoleColor]::Yellow)
+    Write-Note 'the file: a default this script cannot see is one a hand-run will use, at the wrong version.' ([ConsoleColor]::Yellow)
+}
+
 # ---------------------------------------------------------------------------
 # MapGuide: stamp MgDev with the exact version, through its own two scripts.
 # ---------------------------------------------------------------------------
@@ -1010,6 +1160,7 @@ else {
 }
 Write-Field 'MapGuide version' $(if ($mapGuideMoves) { "$($currentMapGuide.Stamped) -> $($targetMapGuide.Full)" } else { "$($currentMapGuide.Base) (unchanged)" })
 Write-Field 'MapGuide install paths' $(if ($rewritten.Count -gt 0) { "$($rewritten.Count) MgDev file(s) rewritten to $($targetMapGuide.Base)" } elseif ($planned.Count -gt 0) { "$($planned.Count) MgDev file(s) would be rewritten to $($targetMapGuide.Base)" } elseif ($stale.Count -gt 0) { "$($stale.Count) MgDev file(s) pinned to another version (not rewritten)" } else { "$($derived.Count) derive the tree, $($upToDate.Count) pin $($targetMapGuide.Base); nothing to rewrite" }) $(if ($stale.Count -gt 0) { [ConsoleColor]::Yellow } elseif ($rewritten.Count -gt 0) { [ConsoleColor]::Green } elseif ($planned.Count -gt 0) { [ConsoleColor]::Cyan } else { [ConsoleColor]::Gray })
+Write-Field 'Source-tree defaults' $(if ($defaultsUnseen.Count -gt 0) { "$($defaultsUnseen.Count) not found - the pattern needs updating" } elseif ($defaultsStale.Count -gt 0) { "$($defaultsStale.Count) name another version (not rewritten)" } elseif ($defaultsRewritten.Count -gt 0) { "$($defaultsRewritten.Count) restamped to this bump" } elseif ($defaultsPlanned.Count -gt 0) { "$($defaultsPlanned.Count) would be restamped" } else { "$($defaultsUnchanged.Count) already the target; nothing to rewrite" }) $defaultsColor
 Write-Field 'Total elapsed' (Format-Elapsed $totalWatch.Elapsed)
 
 if ($fdoMoves -or $mapGuideMoves) {
