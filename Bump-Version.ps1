@@ -59,8 +59,14 @@
     was not checked, and the ubuntu installer was produced with no MapGuide
     packages in it. The Linux build now passes the version and fails its own build
     if the packages carry another one, so a stale default only affects a hand-run
-    of the script - which is the run nobody re-checks, hence this second list. See
-    $SourceDefaultCarriers.
+    of the script - which is the run nobody re-checks, hence this second list.
+    MgDev\Bindings\setup_linux_native_libs.cmd carries the same kind of default in
+    SOVER, which names the versioned Linux libraries it copies into the managed
+    packages: the 4.0.1 bump left it at 4.0.0, so every versioned copy missed and
+    the NuGet packages shipped without the native libraries their SWIG glue loads.
+    That script now stops when a library it was told to stage is missing, so the
+    default drifting again fails the setup step rather than shipping the package.
+    See $SourceDefaultCarriers.
 
 .PARAMETER MapGuideVersion
     The exact MapGuide version to stamp, e.g. 4.0.1.0. The tree is stamped with
@@ -187,6 +193,14 @@ $MapGuideInstallPathPaths = @(
 # if the packages carry another one, so a stale default bites only a hand-run - which is exactly the
 # run nobody re-checks, so it is restamped here with the rest of the tree.
 #
+# MgDev\Bindings\setup_linux_native_libs.cmd stages the Linux native libraries out of the common
+# tarball into the managed packages' runtimes/linux-x64/native folders, and names the versioned ones
+# through SOVER. That default is a carrier: the 4.0.1 bump left it naming 4.0.0, every versioned copy
+# missed, and OSGeo.MapGuide.Foundation was packaged without libMgFoundation-*.so - leaving the SWIG
+# glue with nothing to bind to on Linux. The script now fails when a library it was told to stage is
+# not in the tarball, so drift stops the setup step instead of shipping the package, but the default
+# still has to follow a bump or every run of it fails.
+#
 # Each row names the product whose target version its literal takes, and a regex with one capture
 # group around the text that precedes it. A file that no longer matches is reported as "missing"
 # rather than skipped: that is the file having been restructured, and the pattern needs bringing
@@ -197,6 +211,12 @@ $SourceDefaultCarriers = @(
         Rows = @(
             [pscustomobject]@{ Name = 'MG_VER'; Product = 'MapGuide'; Switch = '-MapGuideVersion'; Regex = '(?m)^(MG_VER=)\d+\.\d+\.\d+' }
             [pscustomobject]@{ Name = 'FDO_VER'; Product = 'FDO'; Switch = '-FdoVersion'; Regex = '(?m)^(FDO_VER=)\d+\.\d+\.\d+' }
+        )
+    }
+    [pscustomobject]@{
+        Path = 'MgDev\Bindings\setup_linux_native_libs.cmd'
+        Rows = @(
+            [pscustomobject]@{ Name = 'SOVER'; Product = 'MapGuide'; Switch = '-MapGuideVersion'; Regex = '(?mi)^(\s*set\s+"?SOVER=)\d+\.\d+\.\d+' }
         )
     }
 )

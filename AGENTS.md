@@ -240,6 +240,12 @@ mapguide_dbg.bat -w=server      REM then the per-change loop
   result to its exit code — the GDAL provider's did not.
 - The suites that need a database read their connection details from the matching `*Init.txt` next to
   this file; the runner passes it as `initfiletest=...`.
+- `Wfs` and `Wms` are the other way round: `WfsServices.txt`/`WmsServices.txt` is a **list of live services**,
+  not a set of credentials, and it is optional. The `WfsServiceTests`/`WmsServiceTests` fixtures check
+  every service it names (connect, `DescribeSchema`, `GetSpatialContexts`, and for WFS
+  `GetSchemaNames`/`GetClassNames`, for WMS a one-layer `GetMap` read) and **skip** when it names none,
+  so the shipped comments-only files contact nothing and cannot fail. A new endpoint is a line in that
+  file, never a new test case.
 - **Prefer a single fixture over the whole suite while iterating.** `-Fixture <registry>` (with exactly
   one `-Test` suite) runs only the named CppUnit registries, e.g.
   `.\Run-FdoTests.ps1 -Test SqlServerSpatial -Fixture FdoSelectTest` — about a minute, versus the
@@ -248,8 +254,12 @@ mapguide_dbg.bat -w=server      REM then the per-change loop
   which the runner reports as a failure rather than a false pass.
   `.\Run-FdoTests.ps1 -List` prints each suite's `WorkDir` and executable for hand-runs.
 
-WFS and WMS query live public servers, so they depend on hosts that come and go; treat their failures
-as environmental until proven otherwise.
+WFS and WMS have a data-driven path for live services: `WfsServiceTests`/`WmsServiceTests` contact only
+the services `WfsServices.txt`/`WmsServices.txt` names, and those files ship with every entry commented out, so
+the fixtures skip and cannot fail. The older cases in those suites still name their servers in source,
+which is why the suites can still fail for a reason outside the provider; moving a case onto the list
+is the fix, and an endpoint that goes offline is deleted from the file rather than worked around in a
+test.
 
 ### Test MapGuide
 
@@ -748,7 +758,9 @@ An explicit instruction in the task overrides the line for that task only; say w
   server prepares a suite's data from the bare scope name, so any tag expression runs the tests without
   their data (see [Test MapGuide](#test-mapguide)). It can select several scopes in one server run,
   for example `-Test Geometry, MdfModel`.
-- WFS and WMS suites query live public servers and fail for environmental reasons.
+- The `WfsServiceTests`/`WmsServiceTests` fixtures query no live server unless `WfsServices.txt`/
+  `WmsServices.txt` names one, so they never fail for an environment reason; the older hard-coded cases in
+  those suites still can, and an endpoint that goes offline belongs in that file rather than in a test.
 - The ODBC sub-suites need their `*Init.txt` files to be correct for the machine, and the Oracle,
   MySQL and PostGIS suites need `fdo_rdbms_thirdparty` populated and the matching environment
   variables set.

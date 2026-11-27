@@ -336,7 +336,10 @@ out:
   with the number of requests rather than with any test's own allocations. libcurl's threaded
   resolver state is the same kind of survivor: a request abandoned while its resolver thread is still
   running leaves that thread's `thread_data` alive, and the thread frees it when its lookup returns —
-  after the process has gone.
+  after the process has gone. Only the `WfsServiceTests`/`WmsServiceTests` fixtures make requests now,
+  and only for the services their `WfsServices.txt`/`WmsServices.txt` names, so the check that belongs to them
+  is that a run with no service listed (the skip path) reports nothing while a run with one service
+  reports this noise and nothing else.
 
 A block reachable from a global or from a live thread is not a defect; a block reachable only from
 other leaked blocks is. The dump shows both identically, so attribute a record before acting on it:

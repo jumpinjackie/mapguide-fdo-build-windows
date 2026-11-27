@@ -1,0 +1,29 @@
+# WfsServices.txt - optional service list for the WFS unit tests (WfsServiceTests).
+#
+# The WFS suite contacts no live service by default: the fixture that would
+# exercise one skips when this file names none. Uncomment the entry below, or
+# add your own, to run the connectivity and schema checks against a real
+# endpoint. Nothing else in the suite depends on this file.
+#
+# One numbered group per service. service<N>_url is required and <N> is any
+# number above zero; groups may be written in any order and the numbering may
+# have gaps. Blank lines and lines whose first character is '#' are ignored,
+# and a value runs to the end of the line, so a query string keeps its '=' and
+# '&' unquoted. A key that is not understood, and a line without '=', prints a
+# warning and is ignored.
+#
+#   service<N>_name             label for the test output                 (optional)
+#   service<N>_url              WFS capabilities endpoint                 (required)
+#   service<N>_classes          expected number of feature classes        (optional;
+#                               any count above zero is accepted when it is not stated)
+#   service<N>_spatialcontexts  expected number of spatial contexts       (optional;
+#                               any count above zero is accepted when it is not stated)
+#
+# Each service is checked with Open, DescribeSchema (exactly one schema),
+# GetSchemaNames, GetClassNames and GetSpatialContexts.
+#
+# Example:
+#
+# service1_name=MapServer demo WFS
+# service1_url=https://demo.mapserver.org/cgi-bin/wfs?service=WFS&version=1.1.0
+# service1_classes=1

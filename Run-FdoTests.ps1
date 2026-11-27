@@ -75,6 +75,14 @@
     FDOPOSTGRESQL), source the matching fdoenv*.bat first, or set the
     variables before invoking this script.
 
+    The WFS and WMS suites contact no service unless WfsServices.txt/WmsServices.txt
+    lists one: each service<N>_url entry in that file is checked with a
+    connect, a schema description and a spatial-context read (WMS also reads
+    one layer with GetMap). The files ship with every entry commented out, and
+    a run that lists nothing reports SKIPPED rather than failing, so only the
+    endpoints you name there can fail the suite. See the file headers for the
+    format.
+
     The KingOracle suite runs KgOraUnitTest.exe. That executable needs the
     Oracle client libraries (oci.dll and friends) either copied next to it or
     on PATH, and a reachable Oracle instance. It defaults to a local Oracle XE
@@ -268,14 +276,14 @@ $TestTable = [ordered]@{
         Release = @{ WorkDir = $RdbmsRel; Exe = 'UnitTestSQLServerSpatial.exe'; Log = 'Rel64_UnitTestSQLServerSpatial.txt' }
     }
     'Wms' = @{
-        Suite   = $null
-        InitFile = $null
+        Suite       = $null
+        ServicesFile = 'WmsServices.txt'
         Debug   = @{ WorkDir = 'fdo-dbg\Providers\WMS\Bin\Win64\Debug'; Exe = 'UnitTest.exe'; Log = 'Dbg64_UnitTestWMS.txt' }
         Release = @{ WorkDir = 'fdo-rel\Providers\WMS\Bin\Win64\Release'; Exe = 'UnitTest.exe'; Log = 'Rel64_UnitTestWMS.txt' }
     }
     'Wfs' = @{
-        Suite   = $null
-        InitFile = $null
+        Suite       = $null
+        ServicesFile = 'WfsServices.txt'
         Debug   = @{ WorkDir = 'fdo-dbg\Providers\WFS\Bin\Win64\Debug'; Exe = 'UnitTest.exe'; Log = 'Dbg64_UnitTestWFS.txt' }
         Release = @{ WorkDir = 'fdo-rel\Providers\WFS\Bin\Win64\Release'; Exe = 'UnitTest.exe'; Log = 'Rel64_UnitTestWFS.txt' }
     }
@@ -304,6 +312,7 @@ function Get-CommandParts {
     foreach ($registry in $registries) { $argList.Add($registry) }
     $argList.Add('-NoWAIT')
     if ($def.InitFile) { $argList.Add("initfiletest=$(Join-Path $BuildRoot $def.InitFile)") }
+    if ($def.ServicesFile) { $argList.Add("servicesfile=$(Join-Path $BuildRoot $def.ServicesFile)") }
 
     return [pscustomobject]@{
         Name     = $Name

@@ -383,6 +383,55 @@ drop them before comparing, through a provider hook:
 
 Those files live in the gitignored FDO SVN tree, committed upstream as FDO r8403.
 
+## The WFS and WMS suites test only the services their list names (`WfsServices.txt`, `WmsServices.txt`)
+
+The WFS and WMS test cases name public OGC services directly, so an endpoint that goes offline fails
+the suite for a reason that is not in the provider — and the responses to that have been to disable a
+case or, worse, to invert it into an assertion that the service stays broken. The data-driven path is
+the way out: like the GenericRdbms suites, which read their database settings from a `*Init.txt`, both
+providers now read the services to check from a list, and that list is **optional**.
+
+| File | Fixture (CppUnit registry) | What it checks per service |
+|---|---|---|
+| `WfsServices.txt` | `WfsServiceTests` | `Open`, `DescribeSchema` (one schema, at least one class), `GetSchemaNames`, `GetClassNames`, `GetSpatialContexts` |
+| `WmsServices.txt` | `WmsServiceTests` | `Open`, `DescribeSchema` (one schema, at least one layer), `GetSpatialContexts`, and a `GetMap` read of one layer |
+
+Both files ship with every entry commented out, and a run that names no service reports
+`SKIPPED: ...` and asserts nothing, so those fixtures contact nothing and cannot fail. Each service is
+one numbered group, and `<N>` is any number above zero:
+
+```
+service1_name=MapServer demo WFS
+service1_url=https://demo.mapserver.org/cgi-bin/wfs?service=WFS&version=1.1.0
+service1_classes=2
+service1_spatialcontexts=2
+```
+
+- `service<N>_url` is the only required key; a value runs to the end of the line, so a query string
+  keeps its `=` and `&` unquoted.
+- `_name` is the label in the output. `_classes` and `_spatialcontexts` are **expectations** — omit
+  them and any count above zero passes, state them and the count must match.
+- WMS adds `_class` (the layer to render, defaulting to the first layer whose name the provider can
+  address as an identifier), `_imagexsize` and `_imageysize` (default 100 pixels each, so a check
+  transfers a predictable amount of image data).
+- Blank lines and lines starting with `#` are ignored; an unknown key or a line without `=` prints a
+  warning naming its line number and is skipped.
+- Every service runs even when an earlier one fails, so a list of several endpoints gives one verdict
+  per endpoint, and the fixture fails at the end with the count.
+
+The runner passes the repository-root file as `servicesfile=...`, and a hand-run of `UnitTest.exe`
+finds it in the working directory instead. To check a new endpoint, add an entry and run the one
+fixture:
+
+```powershell
+.\Run-FdoTests.ps1 -Test Wfs -Fixture WfsServiceTests
+.\Run-FdoTests.ps1 -Test Wms -Fixture WmsServiceTests
+```
+
+Note that the provider's HTTP handler verifies the server certificate, so an `https://` endpoint needs
+libcurl to find a trust store on the test machine — a CA bundle, or the Windows certificate store; that
+is the same precondition the WMS suite's `ConnectTests::TestConnectionHttps` checks.
+
 ## The ODBC Access suite runs one fixture per process (`OdbcAccess`)
 
 The FDO core and GenericRdbms suites run from their executable directories, where the build stages

@@ -32,5 +32,8 @@ call stampassemblies.bat %MG_VER_MAJOR%.%MG_VER_MINOR%.%MG_VER_BUILD%.%MG_VER_RE
 popd
 pushd %MG_BASE_DIR%\Bindings
 call setup_linux_native_libs.cmd %MG_LINUX_COMMON_LIBS% %MG_LINUX_PORTABLE_LIBS%
+rem popd and pause do not carry the exit status, so keep it to fail this setup step
+set "LINUX_NATIVE_STATUS=%ERRORLEVEL%"
 popd
 pause
+if not "%LINUX_NATIVE_STATUS%"=="0" exit /b %LINUX_NATIVE_STATUS%
