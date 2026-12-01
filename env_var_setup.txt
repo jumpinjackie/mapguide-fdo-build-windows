@@ -5,4 +5,4 @@ $env:KG_DEFAULT_ORA_CONNECTION="Username=fdounittest;Password=fdounittest;Servic
 $env:MG_CRT_LEAK_CHECK=1
 $env:BUILD_INSTALLER=1
 $env:BUILD_INSTANTSETUP=1
-$env:MG_RELEASE_LABEL="Test"
+$env:MG_RELEASE_LABEL="Final"

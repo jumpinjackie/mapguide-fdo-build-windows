@@ -145,6 +145,13 @@ FDO bump changes the version fields without renaming a provider, and the install
 `FDO_VERSION_SMALL` stays at `4.2`. Nothing is rebuilt: run `fdo_rel.bat` (and `fdo_dbg.bat` for
 Debug), then `mapguide_rel_setup.bat` again to restage the rebuilt FDO, then `mapguide_rel.bat`.
 
+## Cleaning SVN working copies
+
+`Clean-SvnWorkingCopies.ps1` removes unversioned items and recursively reverts local changes in
+`fdo-dbg`, `fdo-rel`, and `MgDev`. This is destructive: review the targets first with
+`.\Clean-SvnWorkingCopies.ps1 -WhatIf`, then run `.\Clean-SvnWorkingCopies.ps1` and confirm each
+working copy. Ignored items are left untouched.
+
 ## Limitations
 
 Debug and Release can both be built from the same `MgDev` checkout, but not in the same build
