@@ -138,6 +138,12 @@ copy /Y *.dll %INSTALL_DIR%\Setup
 copy /Y *.config %INSTALL_DIR%\Setup
 popd
 :zip_mginstantsetup
+REM The internal system credential is generated on the installing machine, so a
+REM copy left in the staged installation must never leave this build tree.
+if exist "%INSTALL_DIR%\Server\bin\systemcredential" (
+    echo [ERROR]: systemcredential must not be present in staged build output
+    goto error
+)
 echo [notice]: We do not make instantsetup packages in debug mode
 goto done
 

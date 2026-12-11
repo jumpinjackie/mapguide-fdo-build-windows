@@ -141,6 +141,12 @@ copy /Y *.dll %INSTALL_DIR%\Setup
 copy /Y *.config %INSTALL_DIR%\Setup
 popd
 :zip_mginstantsetup
+REM The internal system credential is generated on the installing machine, so a
+REM copy left in the staged installation must never be packaged.
+if exist "%INSTALL_DIR%\Server\bin\systemcredential" (
+    echo [ERROR]: systemcredential must not be present in staged build output
+    goto error
+)
 REM 7z add mode updates the entries it is given and leaves every other entry
 REM alone, so updating an existing archive would keep content the staged
 REM installation no longer has. Start from a fresh archive every time.

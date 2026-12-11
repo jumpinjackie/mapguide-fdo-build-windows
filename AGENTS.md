@@ -187,7 +187,10 @@ written session data files, site and library database files, tile caches and log
 `Server\Repositories` (`Library\DataFiles`, `Session\DataFiles`, `Site`, `TileCache`), `Logs`,
 `Packages` and `Temp` empty, as an installation has them and as the server expects them on its first
 start. `mapguide_rel.bat` also deletes an existing InstantSetup archive before writing the new one,
-because 7-Zip's add mode keeps entries the staged tree no longer has.
+because 7-Zip's add mode keeps entries the staged tree no longer has. Neither wrapper will package a
+staged installation that contains `Server\bin\systemcredential`: that file is the internal
+server-to-server credential, which the installer generates on the target machine, so a copy from the
+build machine must not be bundled.
 
 Both wrappers accept the tree's own options, most usefully `-w=<component>` to build a subset
 (`-w=server`, `-w=web`, `-w=bindings`, ...) and `-h` for the exhaustive list. A component other than
