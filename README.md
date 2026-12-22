@@ -50,8 +50,8 @@ Drop the required files under `fdo_rdbms_thirdparty` as follows:
 
 ## Steps
 
- 1. (If you want multi-platform .net packges, otherwise skip) Build MapGuide for Linux (generic target) using the [Docker environment](https://github.com/jumpinjackie/mapguide-fdo-docker-build/)
- 2. (If you want multi-platform .net packges, otherwise skip) Copy the `-common-` and `-portable-` tarballs for `generic` into `mgcommon` as `mapguideopensource-common.tar.gz` and `mapguideopensource-portable.tar.gz`
+ 1. (If you want multi-platform .NET packages, otherwise skip) Build MapGuide for Linux (generic target) using the [Docker environment](https://github.com/jumpinjackie/mapguide-fdo-docker-build/)
+ 2. (If you want multi-platform .NET packages, otherwise skip) Copy the `-common-` and `-portable-` `generic` tarballs into `mgcommon`. The setup scripts accept the versioned filenames as-is (for example, `mapguideopensource-common-4.0.1.10315-generic-linux-amd64.tar.gz` and `mapguideopensource-portable-4.0.1.10315-generic-amd64.tar.gz`), or the legacy names `mapguideopensource-common.tar.gz` and `mapguideopensource-portable.tar.gz`. Keep only one versioned tarball of each type in `mgcommon`; if a legacy-named file exists, it takes precedence.
  3. If wanting to build Windows Installer, set an environment variable `BUILD_INSTALLER` to `1`
  4. If wanting to build InstantSetup bundle, set an environment variable `BUILD_INSTANTSETUP` to `1`
  5. If wanting a different relase label than `Trunk`, set an environment variable `MG_RELEASE_LABEL` to your desired label (eg. `Beta2`, `RC1`, `Final`, etc)

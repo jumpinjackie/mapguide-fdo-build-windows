@@ -6,8 +6,14 @@ SET MG_VER_MINOR=0
 SET MG_VER_BUILD=1
 SET FDO_BUILD_SRC=%SCRIPT_DIR%fdo-build\dbg64\Fdo
 SET MG_BASE_DIR=%SCRIPT_DIR%MgDev
-SET MG_LINUX_COMMON_LIBS=%SCRIPT_DIR%mgcommon\mapguideopensource-common.tar.gz
-SET MG_LINUX_PORTABLE_LIBS=%SCRIPT_DIR%mgcommon\mapguideopensource-portable.tar.gz
+SET "MG_LINUX_COMMON_LIBS=%SCRIPT_DIR%mgcommon\mapguideopensource-common.tar.gz"
+SET "MG_LINUX_PORTABLE_LIBS=%SCRIPT_DIR%mgcommon\mapguideopensource-portable.tar.gz"
+call :ResolveLinuxTarball "%MG_LINUX_COMMON_LIBS%" "%SCRIPT_DIR%mgcommon\mapguideopensource-common-*-generic-linux-amd64.tar.gz"
+if errorlevel 1 exit /b 1
+set "MG_LINUX_COMMON_LIBS=%RESOLVED_LINUX_TARBALL%"
+call :ResolveLinuxTarball "%MG_LINUX_PORTABLE_LIBS%" "%SCRIPT_DIR%mgcommon\mapguideopensource-portable-*-generic-amd64.tar.gz"
+if errorlevel 1 exit /b 1
+set "MG_LINUX_PORTABLE_LIBS=%RESOLVED_LINUX_TARBALL%"
 SET "FDO_CONFIG=Debug64"
 SET "FDO_BASE_DIR=%MG_BASE_DIR%\Oem\FDO"
 SET "FDO_BIN_DIR=%FDO_BASE_DIR%\Bin\%FDO_CONFIG%"
@@ -37,3 +43,25 @@ set "LINUX_NATIVE_STATUS=%ERRORLEVEL%"
 popd
 REM pause
 if not "%LINUX_NATIVE_STATUS%"=="0" exit /b %LINUX_NATIVE_STATUS%
+goto :eof
+
+:ResolveLinuxTarball
+set "RESOLVED_LINUX_TARBALL=%~1"
+if exist "%RESOLVED_LINUX_TARBALL%" exit /b 0
+set "RESOLVED_LINUX_TARBALL="
+set "RESOLVED_LINUX_TARBALL_MULTIPLE="
+for %%F in ("%~2") do if exist "%%~fF" call :RecordLinuxTarball "%%~fF"
+if defined RESOLVED_LINUX_TARBALL_MULTIPLE (
+    echo Multiple versioned MapGuide Linux tarballs match "%~2".
+    exit /b 1
+)
+if not defined RESOLVED_LINUX_TARBALL set "RESOLVED_LINUX_TARBALL=%~1"
+exit /b 0
+
+:RecordLinuxTarball
+if defined RESOLVED_LINUX_TARBALL (
+    set "RESOLVED_LINUX_TARBALL_MULTIPLE=1"
+) else (
+    set "RESOLVED_LINUX_TARBALL=%~1"
+)
+exit /b 0
