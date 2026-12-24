@@ -150,7 +150,8 @@ Debug), then `mapguide_rel_setup.bat` again to restage the rebuilt FDO, then `ma
 `Clean-SvnWorkingCopies.ps1` removes unversioned items and recursively reverts local changes in
 `fdo-dbg`, `fdo-rel`, and `MgDev`. This is destructive: review the targets first with
 `.\Clean-SvnWorkingCopies.ps1 -WhatIf`, then run `.\Clean-SvnWorkingCopies.ps1` and confirm each
-working copy. Ignored items are left untouched.
+working copy. Expected working-copy directories that do not exist are skipped. Ignored items are
+left untouched.
 
 ## Limitations
 

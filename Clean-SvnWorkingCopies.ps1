@@ -11,16 +11,28 @@ param()
 
 $ErrorActionPreference = 'Stop'
 
-$svn = Get-Command svn -CommandType Application -ErrorAction Stop
-$workingCopies = @('fdo-dbg', 'fdo-rel', 'MgDev') | ForEach-Object {
+$expectedWorkingCopies = @('fdo-dbg', 'fdo-rel', 'MgDev') | ForEach-Object {
     Join-Path -Path $PSScriptRoot -ChildPath $_
 }
 
-foreach ($workingCopy in $workingCopies) {
-    if (-not (Test-Path -LiteralPath $workingCopy -PathType Container)) {
-        throw "Working-copy directory does not exist: $workingCopy"
+$workingCopies = @(
+    foreach ($workingCopy in $expectedWorkingCopies) {
+        if (Test-Path -LiteralPath $workingCopy -PathType Container) {
+            $workingCopy
+        }
+        else {
+            Write-Verbose "Skipping missing working-copy directory: $workingCopy"
+        }
     }
+)
 
+if ($workingCopies.Count -eq 0) {
+    return
+}
+
+$svn = Get-Command svn -CommandType Application -ErrorAction Stop
+
+foreach ($workingCopy in $workingCopies) {
     $reportedRoot = & $svn.Source info --show-item wc-root $workingCopy
     if ($LASTEXITCODE -ne 0) {
         throw "Could not read the SVN working-copy root: $workingCopy"
