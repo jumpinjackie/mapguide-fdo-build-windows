@@ -60,6 +60,40 @@ Drop the required files under `fdo_rdbms_thirdparty` as follows:
    *  Generates a `mapguide_40_revision.txt` containing the SVN HEAD revision number. This file is needed for next step
  8. Run MG build: `mapguide_rel.bat`
 
+## CMake build (Windows)
+
+`mapguide_cmake.bat` (and its `mapguide_cmake_rel.bat` / `mapguide_cmake_dbg.bat` configuration
+wrappers) is an alternate Windows build that drives the `MgDev` CMake build with MSVC 2019 (v142)
+instead of the legacy MSBuild projects. The legacy wrappers (`mapguide_rel.bat` /
+`mapguide_dbg.bat`) are unchanged and remain the reference build.
+
+Prerequisites are the same as for the legacy build: stage the FDO SDK first
+(`mapguide_rel_setup.bat` or `mapguide_dbg_setup.bat`), and have the OEM libraries and the prebuilt
+`MgDev\Oem\php` / `MgDev\Oem\httpd` in place. The wrapper finds the installed Visual Studio (2019,
+2022 or 2026), calls `vcvarsall.bat x86_amd64 -vcvars_ver=14.29`, prefers the CMake bundled with
+Visual Studio and takes `SWIG_DIR`, `JAVA_HOME`, `ANT_HOME` and `DOTNET` from the environment
+(with the usual local defaults when they are not set).
+
+```
+mapguide_cmake_rel.bat            REM configure, build, Fusion/test-pack staging, install -> mg-install\rel64
+mapguide_cmake_dbg.bat            REM Debug equivalent -> mg-install\dbg64 (Release-only test pack skipped)
+mapguide_cmake.bat -configuration Release -clean
+```
+
+The build directory defaults to `mg-cmake-build\rel64` or `mg-cmake-build\dbg64`; the install
+prefix defaults to `mg-install\rel64` or `mg-install\dbg64`. Options: `-c`/`-config`/
+`-configuration <Release|Debug>`, `-b`/`-build <dir>`, `-o`/`-out <dir>`, `-clean`,
+`-only-configure`, `-no-fusion`, `-no-testpack`, `-no-install`. Any other argument is forwarded to
+the CMake configure step (quote arguments containing `=`, for example
+`"-DMG_ALLOW_NON_V142=ON"`). The CMake side is documented in `MgDev\CMake_README.txt` and
+`MgDev\CMakePresets.json`. Build one configuration at a time; the Release-only test pack needs the
+Release build.
+
+The CMake install stages the same `Server`, `Web`, `CS-Map`, `pdbs`, `Snapshot`, `nuget` and `Test`
+layout as the legacy wrapper, but installer/InstantSetup packaging is not part of it yet, so
+`mg-install\{rel64,dbg64}` does not contain the `Setup` directory, the InstantSetup executable or
+the `pdbs.7z` archive produced by `mapguide_*.bat`.
+
 ## Re-baselining the product versions
 
 Both trees stamp a version into their binaries, and the two are independent: FDO has no version
@@ -738,6 +772,7 @@ $env:MG_RELEASE_LABEL="Final"
    `Packages` and `Temp` empty rather than copying them out of the build output, so the bundle carries
    no site repository, session data files, tile caches or logs left by earlier test runs
  * Windows installer at: `Installer\Output\en-US`
+ * CMake build tree (when using `mapguide_cmake*.bat`) at: `mg-cmake-build\rel64` / `mg-cmake-build\dbg64`
 
 ## Agent guidance
 

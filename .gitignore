@@ -4,9 +4,11 @@
 /fdo-build
 /mgcommon
 /mg-install
+/mg-cmake-build
 /MgInstantSetup
 /MgDev
 /Installer
 /mapguide*revision.txt
 /testlogs
 /portable_test
+/plans
