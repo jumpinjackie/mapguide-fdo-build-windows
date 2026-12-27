@@ -60,7 +60,13 @@ Drop the required files under `fdo_rdbms_thirdparty` as follows:
    *  Generates a `mapguide_40_revision.txt` containing the SVN HEAD revision number. This file is needed for next step
  8. Run MG build: `mapguide_rel.bat`
 
-## CMake build (Windows)
+## CMake builds (Windows)
+
+Both MapGuide and FDO have alternate Windows CMake builds driven by batch wrappers. They use the
+MSVC 2019 (v142) toolset instead of the legacy MSBuild projects; the legacy wrappers remain
+unchanged and available as the reference build.
+
+### MapGuide
 
 `mapguide_cmake.bat` (and its `mapguide_cmake_rel.bat` / `mapguide_cmake_dbg.bat` configuration
 wrappers) is an alternate Windows build that drives the `MgDev` CMake build with MSVC 2019 (v142)
@@ -93,6 +99,52 @@ The CMake install stages the same `Server`, `Web`, `CS-Map`, `pdbs`, `Snapshot`,
 layout as the legacy wrapper, but installer/InstantSetup packaging is not part of it yet, so
 `mg-install\{rel64,dbg64}` does not contain the `Setup` directory, the InstantSetup executable or
 the `pdbs.7z` archive produced by `mapguide_*.bat`.
+
+### FDO
+
+`fdo_cmake.bat` (and its `fdo_cmake_rel.bat` / `fdo_cmake_dbg.bat` configuration wrappers) drives
+the `fdo-rel` / `fdo-dbg` CMake build and installs the SDK into `fdo-build\rel64\Fdo` or
+`fdo-build\dbg64\Fdo` — the `Bin`, `Lib` and `Inc` layout `mapguide_rel_setup.bat` and
+`mapguide_dbg_setup.bat` consume.
+
+Prerequisites: the prebuilt third-party libraries under `fdo-rel\Thirdparty` / `fdo-dbg\Thirdparty`
+(or `FDOTHIRDPARTY`), and optionally the MySQL, PostgreSQL and Oracle clients under
+`fdo_rdbms_thirdparty` (or `FDOMYSQL`, `FDOPOSTGRESQL` and `FDOORACLE`); the wrapper fills those
+roots when they are not set and enables KingOracle when the Oracle SDK is found, as the legacy
+wrapper does. The legacy third-party build also generates headers into the third-party tree (for
+example `Thirdparty\apache\xerces\src\xercesc\util\Xerces_autoconf_config.hpp`); if those generated
+files have been cleaned from a tree, run the legacy `fdo_rel.bat` / `fdo_dbg.bat` once (without
+`-ntp`) to regenerate them. The wrapper selects the installed Visual Studio generator, calls
+`vcvarsall.bat` with the v142 toolset and prefers the CMake bundled with Visual Studio.
+
+```
+fdo_cmake_rel.bat                 REM configure, build, install -> fdo-build\rel64\Fdo
+fdo_cmake_dbg.bat                 REM Debug equivalent -> fdo-build\dbg64\Fdo
+fdo_cmake.bat -configuration Release -clean
+```
+
+The build directory defaults to `fdo-cmake-build\rel64` or `fdo-cmake-build\dbg64`; the install
+directory defaults to `fdo-build\rel64\Fdo` or `fdo-build\dbg64\Fdo`. Options: `-c`/`-config`/
+`-configuration <Release|Debug>`, `-b`/`-build <dir>`, `-o`/`-out <dir>`, `-clean`,
+`-only-configure`, `-no-install`. Any other argument is forwarded to the CMake configure step (quote
+arguments containing `=`, for example `"-DFDO_BUILD_MANAGED=OFF"` or
+`"-DFDO_WITH_ALL_PROVIDERS=ON"`). The CMake side is documented in `fdo-rel\CMake__README.txt`
+(section XI) and `fdo-rel\CMakePresets.json`; the Windows presets build the standard providers
+(SDF, SHP, SQLite, OGR, GDAL, WFS, WMS, GenericRdbms), the unit-test targets and the managed
+assemblies. The install overlays the existing `Fdo\Bin`, `Fdo\Lib` and `Fdo\Inc` directories.
+Build one configuration at a time.
+
+`Run-FdoTests.ps1 -BuildSystem CMake` runs the FDO suites from the CMake build tree instead of the
+legacy in-tree `Bin\Win64\<Config>` output. It uses `fdo-cmake-build\{dbg64,rel64}` by default (or
+the preset tree `fdo-build\windows-<debug|release>`, or `-CMakeBuildDir <dir>`). Each suite runs from
+its CMake binary directory with the executable taken from the `<Configuration>` subdirectory beside
+it, which is where the CMake build keeps `providers.xml`, the SDF golden masters and the suite test
+data; the pristine `TestData`, SHP cleanup script and `MSTest.mdb`/`Lidar.mdb` are still restored
+from the `fdo-dbg`/`fdo-rel` source tree before each run. `-List -BuildSystem CMake` prints the
+resolved executable and working directory paths. `Legacy` remains the default.
+
+The MapGuide runners accept the same `-BuildSystem CMake` switch; see the MapGuide runner sections
+below.
 
 ## Re-baselining the product versions
 
@@ -655,6 +707,16 @@ than one per scope.
   `mgserver test list` and then matches none of them.
 * The test data is staged to `MgDev\Server\bin\UnitTestFiles` by the server build's PostBuild step. The
   suites read it as `../UnitTestFiles`, which is why the runner works from the build output.
+* `-BuildSystem CMake` runs the scopes against an out-of-source CMake build tree instead: the
+  `mg-cmake-build\{rel64,dbg64}` tree produced by `mapguide_cmake_rel.bat`/`mapguide_cmake_dbg.bat`
+  (or the preset tree `mgdev-build-windows-v142-<release|debug>`, or the directory named by
+  `-CMakeBuildDir`). The server is run from `<build>\Server\src\Core\<Configuration>` beside
+  `UnitTestFiles`, and before the run the script links the staged FDO runtime
+  (`MgDev\Oem\FDO\Bin\<Configuration>64`) into `<build>\Server\src\Core\<Configuration>\FDO`, links
+  the CMake-built CS-Map dictionaries to the path `serverconfig.ini` resolves, and prepends the
+  product, OEM and FDO DLL directories to `PATH`, so no `mapguide_*_setup.bat` staging has to be
+  mirrored into the CMake build directory. A Debug run still needs the Debug FDO SDK staged by
+  `mapguide_dbg_setup.bat`. `-List -BuildSystem CMake` prints the resolved executable path.
 * A MapGuide server must not already be running: the tests start and stop their own, and the runner
   refuses to start (`exit 2`) rather than failing every suite for the wrong reason.
 * These logs are a leak probe only in Debug, and only with `MG_CRT_LEAK_CHECK=1` (see below): without
@@ -715,6 +777,20 @@ so they do not honor this option. The server site port in
 web configuration under `testlogs` with absolute resource and dictionary paths so each runner can
 initialize from its own working directory.
 
+`-BuildSystem CMake` selects a CMake build tree (`mg-cmake-build\{rel64,dbg64}`, the
+`mgdev-build-windows-v142-<release|debug>` preset tree, or `-CMakeBuildDir <dir>`) for `mgserver`
+and `WebTestRunner`, with the binding runners still taken from `mg-install\{rel64,dbg64}`. Before
+running, the script prepares the same runtime layout the legacy PostBuild steps produce, inside the
+build tree only: it links the staged FDO runtime and CMake-built CS-Map dictionaries beside
+`<build>\Server\src\Core\<Configuration>\mgserver.exe` (and links the dictionaries at the relative
+path `WebTestRunner` resolves), adds the product, OEM and FDO DLL directories to `PATH`, and stages
+`mapguide_en.res`, `webconfig.ini`, `Temp`, `Logs` and the FeatureService SDF test data in the
+`WebTestRunner` binary directory. WebTestRunner runs from
+`<build>\Web\src\WebTestRunner\<Configuration>\MgWebTestRunner[d].exe` with
+`<build>\Web\src\WebTestRunner` as its working directory. The Release `mapguide_cmake_rel.bat`
+build generates the binding test pack (`WindowsTestPack`); a Debug CMake install that has no test
+pack reports those suites as `SKIPPED`.
+
 Output is streamed and logged to `testlogs\MgRel64_<Suite>.txt` or
 `testlogs\MgDbg64_<Suite>.txt`; the language runners also keep their detailed logs there or in their
 test-pack working directories. Missing runners and runs with no test cases are reported as failures,
@@ -773,6 +849,7 @@ $env:MG_RELEASE_LABEL="Final"
    no site repository, session data files, tile caches or logs left by earlier test runs
  * Windows installer at: `Installer\Output\en-US`
  * CMake build tree (when using `mapguide_cmake*.bat`) at: `mg-cmake-build\rel64` / `mg-cmake-build\dbg64`
+ * CMake build trees (when using `fdo_cmake*.bat`) at: `fdo-cmake-build\rel64` / `fdo-cmake-build\dbg64`
 
 ## Agent guidance
 

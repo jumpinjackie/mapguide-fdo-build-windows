@@ -18,18 +18,44 @@
 
     The test data the suites read lives in MgDev\UnitTest\TestData and is
     staged to <server bin>\..\UnitTestFiles by the server build's PostBuild
-    step, which is the path the test module reads. A missing executable or a
-    missing test-data directory is reported as SKIPPED, not as a pass.
+    step (or, for the CMake build, into the build tree's
+    Server\src\Core\UnitTestFiles directory), which is the path the test
+    module reads. A missing executable or a missing test-data directory is
+    reported as SKIPPED, not as a pass.
 
 .PARAMETER Configuration
-    Which build tree to target: 'Release' (default) or 'Debug'. The tests run
-    against the build output in MgDev\Server\bin\<Configuration>64, so the
-    tree has to have been built with mapguide_rel.bat / mapguide_dbg.bat.
+    Which build tree to target: 'Release' (default) or 'Debug'. With the
+    default -BuildSystem Legacy the tests run against the build output in
+    MgDev\Server\bin\<Configuration>64, so the tree has to have been built
+    with mapguide_rel.bat / mapguide_dbg.bat. With -BuildSystem CMake they
+    run against the CMake build tree (see -BuildSystem).
 
     Release is the default because that is the configuration that is normally
     built here and the one the rendering-heavy suites were timed on; a Debug
     pass does not validate the Release build, and vice versa, so run both when
     a change could behave differently under optimization.
+
+.PARAMETER BuildSystem
+    Which build tree layout to target: 'Legacy' (default) or 'CMake'.
+
+    'Legacy' reads the MSBuild output in MgDev\Server\bin\<Configuration>64
+    produced by mapguide_rel.bat / mapguide_dbg.bat.
+
+    'CMake' reads the out-of-source CMake build tree produced by
+    mapguide_cmake_rel.bat / mapguide_cmake_dbg.bat (mg-cmake-build\rel64 or
+    dbg64) or by the windows-v142-release/debug presets
+    (mgdev-build-windows-v142-release/debug). It runs mgserver.exe from
+    Server\src\Core\<Configuration> and reads the test data from
+    Server\src\Core\UnitTestFiles. It also prepares the build-tree runtime
+    prerequisites: an FDO directory beside mgserver.exe, the CS-Map
+    dictionaries path resolved by serverconfig.ini, and the product/OEM DLL
+    directories on PATH.
+
+.PARAMETER CMakeBuildDir
+    The CMake build directory to use with -BuildSystem CMake. When omitted
+    the runner uses mg-cmake-build\<rel64|dbg64> if it contains a
+    CMakeCache.txt, otherwise the preset build directory
+    mgdev-build-windows-v142-<release|debug>.
 
 .PARAMETER Test
     One or more scopes to run. Names are case-insensitive.
@@ -67,6 +93,9 @@
 .EXAMPLE
     .\Run-MgTests.ps1 -List
 
+.EXAMPLE
+    .\Run-MgTests.ps1 -BuildSystem CMake -Test Misc
+
 .NOTES
     Each scope must be the bare suite name. The test module splits the
     selection on commas, semicolons and whitespace, brackets each name
@@ -80,6 +109,11 @@
 param(
     [ValidateSet('Debug', 'Release')]
     [string] $Configuration = 'Release',
+
+    [ValidateSet('Legacy', 'CMake')]
+    [string] $BuildSystem = 'Legacy',
+
+    [string] $CMakeBuildDir = '',
 
     [string[]] $Test = @('All'),
 
@@ -125,22 +159,61 @@ $TestTable = [ordered]@{
 
 # --- Build tree selection --------------------------------------------------
 $ConfigMap = @{
-    Debug   = @{ Bin = 'MgDev\Server\bin\Debug64';   Prefix = 'MgDbg64' }
-    Release = @{ Bin = 'MgDev\Server\bin\Release64'; Prefix = 'MgRel64' }
+    Debug   = @{ Bin = 'MgDev\Server\bin\Debug64';   Prefix = 'MgDbg64'; CMakeDir = 'dbg64'; PresetDir = 'mgdev-build-windows-v142-debug';  FdoBin = 'Debug64' }
+    Release = @{ Bin = 'MgDev\Server\bin\Release64'; Prefix = 'MgRel64'; CMakeDir = 'rel64'; PresetDir = 'mgdev-build-windows-v142-release'; FdoBin = 'Release64' }
+}
+
+function Resolve-CMakeBuildDir {
+    if (-not [string]::IsNullOrWhiteSpace($CMakeBuildDir)) {
+        return $CMakeBuildDir
+    }
+    $cfg = $ConfigMap[$Configuration]
+    $wrapperDir = Join-Path $BuildRoot "mg-cmake-build\$($cfg.CMakeDir)"
+    if (Test-Path -LiteralPath (Join-Path $wrapperDir 'CMakeCache.txt') -PathType Leaf) {
+        return $wrapperDir
+    }
+    $presetDir = Join-Path $BuildRoot $cfg.PresetDir
+    if (Test-Path -LiteralPath (Join-Path $presetDir 'CMakeCache.txt') -PathType Leaf) {
+        return $presetDir
+    }
+    return $wrapperDir
+}
+
+$CMakeRoot = if ($BuildSystem -eq 'CMake') { Resolve-CMakeBuildDir } else { $null }
+
+function Get-TestBuildPaths {
+    $cfg = $ConfigMap[$Configuration]
+    if ($BuildSystem -eq 'CMake') {
+        $wd = Join-Path $CMakeRoot "Server\src\Core\$Configuration"
+        return @{
+            WorkDir  = $wd
+            Exe      = Join-Path $wd 'mgserver.exe'
+            TestData = Join-Path $CMakeRoot 'Server\src\Core\UnitTestFiles'
+            Prefix   = $cfg.Prefix
+            Display  = "$wd (CMake build $CMakeRoot)"
+        }
+    }
+    $wd = Join-Path $BuildRoot $cfg.Bin
+    return @{
+        WorkDir  = $wd
+        Exe      = Join-Path $wd 'mgserver.exe'
+        TestData = Join-Path (Split-Path -Parent $wd) 'UnitTestFiles'
+        Prefix   = $cfg.Prefix
+        Display  = $wd
+    }
 }
 
 function Get-CommandParts {
     param([string] $Name)
 
-    $cfg = $ConfigMap[$Configuration]
-    $wd = Join-Path $BuildRoot $cfg.Bin
+    $paths = Get-TestBuildPaths
     return [pscustomobject]@{
         Name      = $Name
         Label     = $Name
-        WorkDir   = $wd
-        Exe       = Join-Path $wd 'mgserver.exe'
-        TestData  = Join-Path (Split-Path -Parent $wd) 'UnitTestFiles'
-        Log       = Join-Path $LogRoot ('{0}_{1}.txt' -f $cfg.Prefix, $Name)
+        WorkDir   = $paths.WorkDir
+        Exe       = $paths.Exe
+        TestData  = $paths.TestData
+        Log       = Join-Path $LogRoot ('{0}_{1}.txt' -f $paths.Prefix, $Name)
         Args      = @('test', $Name)
     }
 }
@@ -163,15 +236,14 @@ function Get-RunParts {
         $logName = '{0}_and_{1}_more' -f $Names[0], ($Names.Count - 1)
     }
 
-    $cfg = $ConfigMap[$Configuration]
-    $wd = Join-Path $BuildRoot $cfg.Bin
+    $paths = Get-TestBuildPaths
     return [pscustomobject]@{
         Name      = $Names -join ','
         Label     = $label
-        WorkDir   = $wd
-        Exe       = Join-Path $wd 'mgserver.exe'
-        TestData  = Join-Path (Split-Path -Parent $wd) 'UnitTestFiles'
-        Log       = Join-Path $LogRoot ('{0}_{1}.txt' -f $cfg.Prefix, $logName)
+        WorkDir   = $paths.WorkDir
+        Exe       = $paths.Exe
+        TestData  = $paths.TestData
+        Log       = Join-Path $LogRoot ('{0}_{1}.txt' -f $paths.Prefix, $logName)
         Args      = @('test', ($Names -join ','))
     }
 }
@@ -227,8 +299,75 @@ function Test-TestModuleAge {
     if ($null -eq $newest) { return }
 
     if ((Get-Item -LiteralPath $modulePath).LastWriteTime -lt $newest.LastWriteTime) {
-        $wrapper = if ($Configuration -eq 'Debug') { 'mapguide_dbg.bat' } else { 'mapguide_rel.bat' }
-        Write-Warning ("{0} is older than {1}; rebuild with '{2} -w=server', or the tests that ran are the previous ones." -f $module, $newest.Name, $wrapper)
+        $wrapper = if ($BuildSystem -eq 'CMake') {
+            if ($Configuration -eq 'Debug') { 'mapguide_cmake_dbg.bat' } else { 'mapguide_cmake_rel.bat' }
+        }
+        else {
+            if ($Configuration -eq 'Debug') { 'mapguide_dbg.bat -w=server' } else { 'mapguide_rel.bat -w=server' }
+        }
+        Write-Warning ("{0} is older than {1}; rebuild with '{2}', or the tests that ran are the previous ones." -f $module, $newest.Name, $wrapper)
+    }
+}
+
+# Prepares the build-tree runtime prerequisites of a CMake build: the FDO
+# runtime beside mgserver.exe (serverconfig.ini uses a relative FdoPath), the
+# CS-Map dictionaries path serverconfig.ini resolves relative to the server
+# binary, and the product/OEM DLL directories on PATH. Everything is created
+# inside the build tree, never in the source tree.
+function Initialize-CMakeTestEnvironment {
+    $cfg = $ConfigMap[$Configuration]
+    $paths = Get-TestBuildPaths
+    $wd = $paths.WorkDir
+
+    $fdoBin = Join-Path $BuildRoot "MgDev\Oem\FDO\Bin\$($cfg.FdoBin)"
+    $fdoLink = Join-Path $wd 'FDO'
+    if (-not (Test-Path -LiteralPath $fdoLink) -and (Test-Path -LiteralPath $fdoBin -PathType Container)) {
+        try {
+            New-Item -ItemType Junction -Path $fdoLink -Target $fdoBin -Force | Out-Null
+        }
+        catch {
+            Write-Warning "Could not link the FDO runtime into ${fdoLink}: $($_.Exception.Message)"
+        }
+    }
+
+    $dictLink = Join-Path $CMakeRoot 'Server\Oem\CsMap\CsMapDev\Dictionaries'
+    $cmakeDict = Join-Path $CMakeRoot 'Oem\CsMapLibrary\CsMap_Install\Dictionaries'
+    if (-not (Test-Path -LiteralPath $dictLink) -and (Test-Path -LiteralPath $cmakeDict -PathType Container)) {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $dictLink) -Force | Out-Null
+        try {
+            New-Item -ItemType Junction -Path $dictLink -Target $cmakeDict -Force | Out-Null
+        }
+        catch {
+            Write-Warning "Could not link the CS-Map dictionaries into ${dictLink}: $($_.Exception.Message)"
+        }
+    }
+
+    $dllDirs = New-Object System.Collections.Generic.List[string]
+    foreach ($pattern in @('Common\*', 'Server\src\Common\*', 'Server\src\Gws\*', 'Server\src\Services\*')) {
+        foreach ($dir in @(Get-ChildItem -Path (Join-Path $CMakeRoot $pattern) -Directory -ErrorAction SilentlyContinue)) {
+            $dllDirs.Add((Join-Path $dir.FullName $Configuration))
+        }
+    }
+    $dllDirs.Add($wd)
+    $dllDirs.Add((Join-Path $CMakeRoot "Server\src\UnitTesting\$Configuration"))
+
+    $oem = Join-Path $BuildRoot 'MgDev\Oem'
+    $oemConfig = if ($Configuration -eq 'Debug') {
+        @{ Ace = 'Debug'; Dbxml = 'Debug'; Geos = 'Debug64'; Gd = 'Debug64'; Json = 'Debug' }
+    }
+    else {
+        @{ Ace = 'Release'; Dbxml = 'Release'; Geos = 'Release64'; Gd = 'Release64'; Json = 'Release' }
+    }
+    $dllDirs.Add((Join-Path $oem "ACE\ACE_wrappers\lib64\$($oemConfig.Ace)"))
+    $dllDirs.Add((Join-Path $oem "dbxml\bin64\$($oemConfig.Dbxml)"))
+    $dllDirs.Add((Join-Path $oem "geos\VisualStudio\$($oemConfig.Geos)"))
+    $dllDirs.Add((Join-Path $oem "gd\build\win32\gd\$($oemConfig.Gd)"))
+    $dllDirs.Add((Join-Path $oem "jsoncpp\lib64\$($oemConfig.Json)"))
+    $dllDirs.Add($fdoBin)
+
+    $existing = @($dllDirs | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
+    if ($existing.Count -gt 0) {
+        $env:PATH = ($existing -join ';') + ';' + $env:PATH
     }
 }
 
@@ -256,6 +395,9 @@ function Get-SkipReason {
         return "executable not found: $($Parts.Exe) (build this $Configuration tree first)"
     }
     if (-not (Test-Path -LiteralPath $Parts.TestData -PathType Container)) {
+        if ($BuildSystem -eq 'CMake') {
+            return "test data directory not found: $($Parts.TestData) (reconfigure the CMake build so it copies MgDev\UnitTest\TestData)"
+        }
         return "test data directory not found: $($Parts.TestData) (rebuild the server so PostBuild stages MgDev\UnitTest\TestData)"
     }
     return $null
@@ -353,7 +495,10 @@ function Invoke-SuiteChunk {
 
 # --- Entry point -----------------------------------------------------------
 if ($List) {
-    Write-Host "Available MapGuide test scopes (Configuration: $Configuration)" -ForegroundColor Cyan
+    Write-Host "Available MapGuide test scopes (Configuration: $Configuration, BuildSystem: $BuildSystem)" -ForegroundColor Cyan
+    if ($BuildSystem -eq 'CMake') {
+        Write-Host "  Build tree: $CMakeRoot"
+    }
     foreach ($key in $TestTable.Keys) {
         $parts = Get-CommandParts -Name ([string] $key)
         $def = $TestTable[$key]
@@ -388,9 +533,12 @@ if (-not (Test-Path -LiteralPath $LogRoot -PathType Container)) {
 }
 
 $runMode = if ($PerScope) { 'separate processes' } else { 'one process' }
-Write-Host "Running $($testsToRun.Count) scope(s) in $runMode against $Configuration at:" -ForegroundColor Cyan
-Write-Host "  $(Join-Path $BuildRoot $ConfigMap[$Configuration].Bin)"
+Write-Host "Running $($testsToRun.Count) scope(s) in $runMode against $Configuration ($BuildSystem build) at:" -ForegroundColor Cyan
+Write-Host "  $((Get-TestBuildPaths).Display)"
 
+if ($BuildSystem -eq 'CMake') {
+    Initialize-CMakeTestEnvironment
+}
 Test-TestModuleAge -Parts (Get-RunParts -Names $testsToRun)
 
 $totalStopwatch = [System.Diagnostics.Stopwatch]::StartNew()

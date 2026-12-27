@@ -2,6 +2,7 @@
 /fdo-dbg
 /fdo_rdbms_thirdparty
 /fdo-build
+/fdo-cmake-build
 /mgcommon
 /mg-install
 /mg-cmake-build

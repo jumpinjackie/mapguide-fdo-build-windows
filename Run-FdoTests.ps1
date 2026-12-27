@@ -11,6 +11,28 @@
 .PARAMETER Configuration
     Which build tree to target: 'Debug' (default) or 'Release'.
 
+.PARAMETER BuildSystem
+    Which build tree layout to target: 'Legacy' (default) or 'CMake'.
+
+    'Legacy' reads the MSBuild output inside the fdo-dbg / fdo-rel working
+    copies (Fdo\Unmanaged\Bin\Win64\<Config>, Providers\...\Bin\Win64\...).
+
+    'CMake' reads the out-of-source CMake build tree produced by
+    fdo_cmake_rel.bat / fdo_cmake_dbg.bat (fdo-cmake-build\rel64 or dbg64)
+    or by the windows-release/windows-debug presets
+    (fdo-build\windows-release/debug). The test executables are run from
+    their CMake binary directories with the configuration subdirectory as
+    the executable path (for example <build>\Providers\SDF\Src\UnitTest with
+    <Config>\UnitTest.exe), where the CMake build keeps the golden masters,
+    providers.xml and TestData. The pristine test data is restored from the
+    fdo-dbg / fdo-rel source tree before each run.
+
+.PARAMETER CMakeBuildDir
+    The CMake build directory to use with -BuildSystem CMake. When omitted
+    the runner uses fdo-cmake-build\<rel64|dbg64> if it contains a
+    CMakeCache.txt, otherwise the preset build directory
+    fdo-build\windows-<release|debug>.
+
 .PARAMETER Test
     One or more test suites to run. Names are case-insensitive.
     'All' (default) runs every suite; 'Odbc' runs all ODBC sub-suites.
@@ -70,6 +92,9 @@
 .EXAMPLE
     .\Run-FdoTests.ps1 -Test SqlServerSpatial -Fixture FdoSelectTest -Timing
 
+.EXAMPLE
+    .\Run-FdoTests.ps1 -BuildSystem CMake -Configuration Release -Test Sqlite
+
 .NOTES
     If a suite needs third-party environment variables (FDOORACLE, FDOMYSQL,
     FDOPOSTGRESQL), source the matching fdoenv*.bat first, or set the
@@ -110,6 +135,11 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string] $Configuration = 'Debug',
 
+    [ValidateSet('Legacy', 'CMake')]
+    [string] $BuildSystem = 'Legacy',
+
+    [string] $CMakeBuildDir = '',
+
     [string[]] $Test = @('All'),
 
     [string[]] $Fixture,
@@ -125,6 +155,61 @@ param(
 $BuildRoot = $PSScriptRoot
 # All tee'd log files are collected here.
 $LogRoot = Join-Path $BuildRoot 'testlogs'
+
+# --- CMake build tree selection ---------------------------------------------
+$ConfigMap = @{
+    Debug   = @{ SourceDir = 'fdo-dbg'; CMakeDir = 'dbg64'; PresetDir = 'fdo-build\windows-debug' }
+    Release = @{ SourceDir = 'fdo-rel'; CMakeDir = 'rel64'; PresetDir = 'fdo-build\windows-release' }
+}
+
+function Resolve-FdoCMakeBuildDir {
+    if (-not [string]::IsNullOrWhiteSpace($CMakeBuildDir)) {
+        return $CMakeBuildDir
+    }
+    $cfg = $ConfigMap[$Configuration]
+    $wrapperDir = Join-Path $BuildRoot "fdo-cmake-build\$($cfg.CMakeDir)"
+    if (Test-Path -LiteralPath (Join-Path $wrapperDir 'CMakeCache.txt') -PathType Leaf) {
+        return $wrapperDir
+    }
+    $presetDir = Join-Path $BuildRoot $cfg.PresetDir
+    if (Test-Path -LiteralPath (Join-Path $presetDir 'CMakeCache.txt') -PathType Leaf) {
+        return $presetDir
+    }
+    return $wrapperDir
+}
+
+$CMakeRoot = if ($BuildSystem -eq 'CMake') { Resolve-FdoCMakeBuildDir } else { $null }
+$FdoSourceRoot = Join-Path $BuildRoot $ConfigMap[$Configuration].SourceDir
+
+# CMake binary directories (relative to the build root) for each suite.
+$CMakeTestDirs = @{
+    'FdoCore'          = 'Fdo\UnitTest'
+    'Gdal'             = 'Providers\GDAL\Src\UnitTest'
+    'KingOracle'       = 'Providers\KingOracle\src\KgOraUnitTest'
+    'MySql'            = 'Providers\GenericRdbms\Src\UnitTest'
+    'OdbcAccess'       = 'Providers\GenericRdbms\Src\UnitTest'
+    'OdbcDbase'        = 'Providers\GenericRdbms\Src\UnitTest'
+    'OdbcExcel'        = 'Providers\GenericRdbms\Src\UnitTest'
+    'OdbcMySql'        = 'Providers\GenericRdbms\Src\UnitTest'
+    'OdbcOracle'       = 'Providers\GenericRdbms\Src\UnitTest'
+    'OdbcSqlServer'    = 'Providers\GenericRdbms\Src\UnitTest'
+    'OdbcText'         = 'Providers\GenericRdbms\Src\UnitTest'
+    'Ogr'              = 'Providers\OGR\Src\UnitTest'
+    'PostGis'          = 'Providers\GenericRdbms\Src\UnitTest'
+    'Sdf'              = 'Providers\SDF\Src\UnitTest'
+    'Shp'              = 'Providers\SHP\Src\UnitTest'
+    'Sqlite'           = 'Providers\SQLite\Src\UnitTest'
+    'SqlServerSpatial' = 'Providers\GenericRdbms\Src\UnitTest'
+    'Wms'              = 'Providers\WMS\Src\UnitTest'
+    'Wfs'              = 'Providers\WFS\Src\UnitTest'
+}
+
+# Providers whose TestData tree CMake copies to <build>\Providers\<Name>\TestData.
+$CMakeProviderDataDirs = @{
+    'Sdf'    = 'Providers\SDF'
+    'Shp'    = 'Providers\SHP'
+    'Sqlite' = 'Providers\SQLite'
+}
 
 # --- Test definitions ------------------------------------------------------
 # WorkDir is relative to $BuildRoot, Exe is relative to WorkDir. Suite is a
@@ -298,10 +383,22 @@ function Get-CommandParts {
     )
     $def = $TestTable[$Name]
     $cfg = $def[$Configuration]
-    $wd  = Join-Path $BuildRoot $cfg.WorkDir
-    $exe = Join-Path $wd $cfg.Exe
-    $log = Join-Path $LogRoot $cfg.Log
-    $clean = if ($cfg.Clean) { Join-Path $BuildRoot $cfg.Clean } else { $null }
+    if ($BuildSystem -eq 'CMake') {
+        $wd = Join-Path $CMakeRoot $CMakeTestDirs[$Name]
+        $exe = Join-Path $wd ("{0}\{1}" -f $Configuration, [System.IO.Path]::GetFileName($cfg.Exe))
+        $log = Join-Path $LogRoot $cfg.Log
+        $clean = $null
+        if ($cfg.Clean) {
+            $candidate = Join-Path $CMakeRoot 'Providers\SHP\TestData\clean.cmd'
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { $clean = $candidate }
+        }
+    }
+    else {
+        $wd  = Join-Path $BuildRoot $cfg.WorkDir
+        $exe = Join-Path $wd $cfg.Exe
+        $log = Join-Path $LogRoot $cfg.Log
+        $clean = if ($cfg.Clean) { Join-Path $BuildRoot $cfg.Clean } else { $null }
+    }
 
     # Positional arguments name the CppUnit registries to run. -Fixture selects
     # specific fixtures; otherwise the suite's own selector is used. No
@@ -791,8 +888,15 @@ function Restore-SuiteTestData {
 
     $parts = Get-CommandParts -Name $Name
     if ($def.TestDataDirectory) {
-        $sourceDirectory = [System.IO.Path]::GetFullPath((Join-Path $parts.WorkDir $def.TestDataDirectory.Source))
-        $destinationDirectory = [System.IO.Path]::GetFullPath((Join-Path $parts.WorkDir $def.TestDataDirectory.Destination))
+        if ($BuildSystem -eq 'CMake') {
+            $providerDir = $CMakeProviderDataDirs[$Name]
+            $sourceDirectory = [System.IO.Path]::GetFullPath((Join-Path $FdoSourceRoot (Join-Path $providerDir 'TestData')))
+            $destinationDirectory = [System.IO.Path]::GetFullPath((Join-Path $CMakeRoot (Join-Path $providerDir 'TestData')))
+        }
+        else {
+            $sourceDirectory = [System.IO.Path]::GetFullPath((Join-Path $parts.WorkDir $def.TestDataDirectory.Source))
+            $destinationDirectory = [System.IO.Path]::GetFullPath((Join-Path $parts.WorkDir $def.TestDataDirectory.Destination))
+        }
         if (-not (Test-Path -LiteralPath $sourceDirectory -PathType Container)) {
             throw "[$Name] test data source directory not found: $sourceDirectory"
         }
@@ -807,7 +911,12 @@ function Restore-SuiteTestData {
     }
 
     if ($def.GoldenMasterDirectory) {
-        $sourceDirectory = [System.IO.Path]::GetFullPath((Join-Path $parts.WorkDir $def.GoldenMasterDirectory))
+        if ($BuildSystem -eq 'CMake') {
+            $sourceDirectory = [System.IO.Path]::GetFullPath((Join-Path $FdoSourceRoot 'Providers\SDF\Src\UnitTest'))
+        }
+        else {
+            $sourceDirectory = [System.IO.Path]::GetFullPath((Join-Path $parts.WorkDir $def.GoldenMasterDirectory))
+        }
         if (-not (Test-Path -LiteralPath $sourceDirectory -PathType Container)) {
             throw "[$Name] golden master directory not found: $sourceDirectory"
         }
@@ -824,7 +933,12 @@ function Restore-SuiteTestData {
     if (-not $def.TestData) { return }
 
     foreach ($file in $def.TestData) {
-        $source = Join-Path (Split-Path -Parent $parts.WorkDir) $file
+        if ($BuildSystem -eq 'CMake') {
+            $source = Join-Path $FdoSourceRoot ("Providers\GenericRdbms\Src\UnitTest\$file")
+        }
+        else {
+            $source = Join-Path (Split-Path -Parent $parts.WorkDir) $file
+        }
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { continue }
 
         $target = Join-Path $parts.WorkDir $file
@@ -896,7 +1010,10 @@ function Invoke-TestSuite {
 
 # --- Entry point -----------------------------------------------------------
 if ($List) {
-    Write-Host "Available FDO test suites (Configuration: $Configuration)" -ForegroundColor Cyan
+    Write-Host "Available FDO test suites (Configuration: $Configuration, BuildSystem: $BuildSystem)" -ForegroundColor Cyan
+    if ($BuildSystem -eq 'CMake') {
+        Write-Host "  Build tree: $CMakeRoot"
+    }
     foreach ($key in $TestTable.Keys) {
         $parts = Get-CommandParts -Name ([string] $key)
         Write-Host ("  {0,-18} {1} {2}" -f $key, $parts.Exe, ($parts.Args -join ' '))
@@ -928,8 +1045,8 @@ if (-not (Test-Path -LiteralPath $LogRoot -PathType Container)) {
     New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
 }
 
-Write-Host "Running $($testsToRun.Count) suite(s) against $Configuration tree at:" -ForegroundColor Cyan
-Write-Host "  $BuildRoot"
+Write-Host "Running $($testsToRun.Count) suite(s) against $Configuration ($BuildSystem build) tree at:" -ForegroundColor Cyan
+Write-Host "  $(if ($BuildSystem -eq 'CMake') { $CMakeRoot } else { $BuildRoot })"
 if ($Fixture) { Write-Host ("  Fixtures: {0}" -f ($Fixture -join ', ')) -ForegroundColor DarkGray }
 if ($Timing) { Write-Host '  Per-test timing is enabled (-Timing).' -ForegroundColor DarkGray }
 if ($RoundTrips) {

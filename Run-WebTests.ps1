@@ -18,6 +18,31 @@
 .PARAMETER Configuration
     Build configuration to test: Release (default) or Debug.
 
+.PARAMETER BuildSystem
+    Which build tree layout to target: 'Legacy' (default) or 'CMake'.
+
+    'Legacy' reads the MSBuild outputs in MgDev\Server\bin\<Configuration>64
+    and MgDev\Web\bin\<Configuration>64 and the installed test runners under
+    mg-install\<rel64|dbg64>.
+
+    'CMake' reads the out-of-source CMake build tree produced by
+    mapguide_cmake_rel.bat / mapguide_cmake_dbg.bat (mg-cmake-build\rel64 or
+    dbg64) or by the windows-v142-release/debug presets
+    (mgdev-build-windows-v142-release/debug) for mgserver and WebTestRunner,
+    and the CMake install tree in mg-install\<rel64|dbg64> for the API
+    binding test runners. The runner prepares the build-tree runtime
+    prerequisites (FDO and CS-Map paths, DLL directories on PATH, and the
+    web-tier resources, webconfig.ini, Temp and SDF test data beside the
+    WebTestRunner binary). The binding runners require the CMake install
+    produced by the Release wrapper (which runs WindowsTestPack); a Debug
+    install that did not generate them is reported as SKIPPED.
+
+.PARAMETER CMakeBuildDir
+    The CMake build directory to use with -BuildSystem CMake. When omitted
+    the runner uses mg-cmake-build\<rel64|dbg64> if it contains a
+    CMakeCache.txt, otherwise the preset build directory
+    mgdev-build-windows-v142-<release|debug>.
+
 .PARAMETER Test
     One or more suites: Web, DotNet, Java, Php, Bindings (all API bindings),
     or All (the default).
@@ -47,11 +72,19 @@
 
 .EXAMPLE
     .\Run-WebTests.ps1 -List
+
+.EXAMPLE
+    .\Run-WebTests.ps1 -BuildSystem CMake -Test Web
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')]
     [string] $Configuration = 'Release',
+
+    [ValidateSet('Legacy', 'CMake')]
+    [string] $BuildSystem = 'Legacy',
+
+    [string] $CMakeBuildDir = '',
 
     [ValidateSet('All', 'Bindings', 'Web', 'DotNet', 'Java', 'Php')]
     [string[]] $Test = @('All'),
@@ -70,22 +103,55 @@ param(
 $BuildRoot = $PSScriptRoot
 $LogRoot = Join-Path $BuildRoot 'testlogs'
 $Config = if ($Configuration -eq 'Debug') {
-    @{ Bin = 'Debug64'; Install = 'dbg64'; Prefix = 'MgDbg64'; WebRunner = 'MgWebTestRunnerd.exe' }
+    @{ Bin = 'Debug64'; Install = 'dbg64'; Prefix = 'MgDbg64'; WebRunner = 'MgWebTestRunnerd.exe'; CMakeDir = 'dbg64'; PresetDir = 'mgdev-build-windows-v142-debug'; FdoBin = 'Debug64' }
 }
 else {
-    @{ Bin = 'Release64'; Install = 'rel64'; Prefix = 'MgRel64'; WebRunner = 'MgWebTestRunner.exe' }
+    @{ Bin = 'Release64'; Install = 'rel64'; Prefix = 'MgRel64'; WebRunner = 'MgWebTestRunner.exe'; CMakeDir = 'rel64'; PresetDir = 'mgdev-build-windows-v142-release'; FdoBin = 'Release64' }
 }
 
-$ServerBin = Join-Path $BuildRoot "MgDev\Server\bin\$($Config.Bin)"
-$WebBin = Join-Path $BuildRoot "MgDev\Web\bin\$($Config.Bin)"
+function Resolve-CMakeBuildDir {
+    if (-not [string]::IsNullOrWhiteSpace($CMakeBuildDir)) {
+        return $CMakeBuildDir
+    }
+    $wrapperDir = Join-Path $BuildRoot "mg-cmake-build\$($Config.CMakeDir)"
+    if (Test-Path -LiteralPath (Join-Path $wrapperDir 'CMakeCache.txt') -PathType Leaf) {
+        return $wrapperDir
+    }
+    $presetDir = Join-Path $BuildRoot $Config.PresetDir
+    if (Test-Path -LiteralPath (Join-Path $presetDir 'CMakeCache.txt') -PathType Leaf) {
+        return $presetDir
+    }
+    return $wrapperDir
+}
+
+$CMakeRoot = if ($BuildSystem -eq 'CMake') { Resolve-CMakeBuildDir } else { $null }
 $InstallRoot = Join-Path $BuildRoot "mg-install\$($Config.Install)"
 $TestDataRoot = Join-Path $BuildRoot 'MgDev\UnitTest\TestData'
-$DictionaryPath = Join-Path $BuildRoot 'MgDev\Oem\CsMap\CsMapDev\Dictionaries'
-$WebConfigPath = Join-Path $WebBin 'webconfig.ini'
 $BindingWebConfigPath = Join-Path $LogRoot ('{0}_WebConfig.ini' -f $Config.Prefix)
+$SheboyganPackage = Join-Path $TestDataRoot 'Samples\Sheboygan\Sheboygan.mgp'
+
+if ($BuildSystem -eq 'CMake') {
+    $ServerBin = Join-Path $CMakeRoot "Server\src\Core\$Configuration"
+    $WebBin = Join-Path $CMakeRoot 'Web\src\WebTestRunner'
+    $WebRunnerExe = Join-Path $WebBin ("{0}\{1}" -f $Configuration, $Config.WebRunner)
+    $cmakeDictionaryPath = Join-Path $CMakeRoot 'Oem\CsMapLibrary\CsMap_Install\Dictionaries'
+    if (Test-Path -LiteralPath (Join-Path $cmakeDictionaryPath 'Coordsys.CSD') -PathType Leaf) {
+        $DictionaryPath = $cmakeDictionaryPath
+    }
+    else {
+        $DictionaryPath = Join-Path $BuildRoot 'MgDev\Oem\CsMap\CsMapDev\Dictionaries'
+    }
+}
+else {
+    $ServerBin = Join-Path $BuildRoot "MgDev\Server\bin\$($Config.Bin)"
+    $WebBin = Join-Path $BuildRoot "MgDev\Web\bin\$($Config.Bin)"
+    $WebRunnerExe = Join-Path $WebBin $Config.WebRunner
+    $DictionaryPath = Join-Path $BuildRoot 'MgDev\Oem\CsMap\CsMapDev\Dictionaries'
+}
+
+$WebConfigPath = Join-Path $WebBin 'webconfig.ini'
 $ServerExe = Join-Path $ServerBin 'mgserver.exe'
 $ServerConfigPath = Join-Path $ServerBin 'serverconfig.ini'
-$SheboyganPackage = Join-Path $TestDataRoot 'Samples\Sheboygan\Sheboygan.mgp'
 
 if ([string]::IsNullOrWhiteSpace($AdminPass)) {
     $AdminPass = if ([string]::IsNullOrWhiteSpace($env:MG_TEST_ADMIN_PASS)) {
@@ -135,9 +201,9 @@ $TestTable = [ordered]@{
     }
     Web = @{
         Description = 'C++ web-tier tests'
-        Exe = Join-Path $WebBin $Config.WebRunner
+        Exe = $WebRunnerExe
         WorkDir = $WebBin
-        Runner = Join-Path $WebBin $Config.WebRunner
+        Runner = $WebRunnerExe
         Args = @()
     }
 }
@@ -228,6 +294,93 @@ function New-BindingWebConfig {
     }
 
     [System.IO.File]::WriteAllLines($BindingWebConfigPath, $lines.ToArray(), [System.Text.Encoding]::UTF8)
+}
+
+# Prepares the build-tree runtime prerequisites of a CMake build: the FDO
+# runtime beside mgserver.exe, the CS-Map dictionaries path serverconfig.ini
+# resolves relative to the server binary, the product/OEM DLL directories on
+# PATH and the web-tier runtime files WebTestRunner reads from its working
+# directory (resources, webconfig.ini, Temp and the SDF test data the legacy
+# WebTestRunner PostBuild staged). Everything is created inside the build
+# tree, never in the source tree.
+function Initialize-CMakeWebTestEnvironment {
+    $fdoBin = Join-Path $BuildRoot "MgDev\Oem\FDO\Bin\$($Config.FdoBin)"
+    $fdoLink = Join-Path $ServerBin 'FDO'
+    if (-not (Test-Path -LiteralPath $fdoLink) -and (Test-Path -LiteralPath $fdoBin -PathType Container)) {
+        try {
+            New-Item -ItemType Junction -Path $fdoLink -Target $fdoBin -Force | Out-Null
+        }
+        catch {
+            Write-Warning "Could not link the FDO runtime into ${fdoLink}: $($_.Exception.Message)"
+        }
+    }
+
+    $cmakeDict = Join-Path $CMakeRoot 'Oem\CsMapLibrary\CsMap_Install\Dictionaries'
+    # serverconfig.ini resolves ../../../Oem/CsMap/CsMapDev/Dictionaries from
+    # the server binary directory; WebTestRunner's main.cpp sets the same
+    # relative path from its own working directory.
+    foreach ($dictLink in @(
+            (Join-Path $CMakeRoot 'Server\Oem\CsMap\CsMapDev\Dictionaries'),
+            (Join-Path $CMakeRoot 'Oem\CsMap\CsMapDev\Dictionaries'))) {
+        if (-not (Test-Path -LiteralPath $dictLink) -and (Test-Path -LiteralPath $cmakeDict -PathType Container)) {
+            New-Item -ItemType Directory -Path (Split-Path -Parent $dictLink) -Force | Out-Null
+            try {
+                New-Item -ItemType Junction -Path $dictLink -Target $cmakeDict -Force | Out-Null
+            }
+            catch {
+                Write-Warning "Could not link the CS-Map dictionaries into ${dictLink}: $($_.Exception.Message)"
+            }
+        }
+    }
+
+    $dllDirs = New-Object System.Collections.Generic.List[string]
+    foreach ($pattern in @('Common\*', 'Server\src\Common\*', 'Server\src\Gws\*', 'Server\src\Services\*', 'Web\src\*')) {
+        foreach ($dir in @(Get-ChildItem -Path (Join-Path $CMakeRoot $pattern) -Directory -ErrorAction SilentlyContinue)) {
+            $dllDirs.Add((Join-Path $dir.FullName $Configuration))
+        }
+    }
+    $dllDirs.Add($ServerBin)
+    $dllDirs.Add((Join-Path $CMakeRoot "Server\src\UnitTesting\$Configuration"))
+    $dllDirs.Add((Join-Path $CMakeRoot "Web\src\WebTestRunner\$Configuration"))
+
+    $oem = Join-Path $BuildRoot 'MgDev\Oem'
+    $oemConfig = if ($Configuration -eq 'Debug') {
+        @{ Ace = 'Debug'; Dbxml = 'Debug'; Geos = 'Debug64'; Gd = 'Debug64'; Json = 'Debug' }
+    }
+    else {
+        @{ Ace = 'Release'; Dbxml = 'Release'; Geos = 'Release64'; Gd = 'Release64'; Json = 'Release' }
+    }
+    $dllDirs.Add((Join-Path $oem "ACE\ACE_wrappers\lib64\$($oemConfig.Ace)"))
+    $dllDirs.Add((Join-Path $oem "dbxml\bin64\$($oemConfig.Dbxml)"))
+    $dllDirs.Add((Join-Path $oem "geos\VisualStudio\$($oemConfig.Geos)"))
+    $dllDirs.Add((Join-Path $oem "gd\build\win32\gd\$($oemConfig.Gd)"))
+    $dllDirs.Add((Join-Path $oem "jsoncpp\lib64\$($oemConfig.Json)"))
+    $dllDirs.Add($fdoBin)
+
+    $existing = @($dllDirs | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
+    if ($existing.Count -gt 0) {
+        $env:PATH = ($existing -join ';') + ';' + $env:PATH
+    }
+
+    $resourcesSource = Join-Path $BuildRoot 'MgDev\Common\MapGuideCommon\Resources\mapguide_en.res'
+    $resourcesDir = Join-Path $WebBin 'Resources'
+    if (Test-Path -LiteralPath $resourcesSource -PathType Leaf) {
+        New-Item -ItemType Directory -Path $resourcesDir -Force | Out-Null
+        Copy-Item -LiteralPath $resourcesSource -Destination (Join-Path $resourcesDir 'mapguide_en.res') -Force
+    }
+    $webConfigSource = Join-Path $BuildRoot 'MgDev\Web\src\webconfig.ini'
+    if ((Test-Path -LiteralPath $webConfigSource -PathType Leaf) -and
+        ((-not (Test-Path -LiteralPath $WebConfigPath -PathType Leaf)) -or
+         ((Get-Item -LiteralPath $webConfigSource).LastWriteTime -gt (Get-Item -LiteralPath $WebConfigPath).LastWriteTime))) {
+        Copy-Item -LiteralPath $webConfigSource -Destination $WebConfigPath -Force
+    }
+    New-Item -ItemType Directory -Path (Join-Path $WebBin 'Temp'), (Join-Path $WebBin 'Logs') -Force | Out-Null
+    $sdfTestData = Join-Path $BuildRoot 'MgDev\UnitTest\TestData\FeatureService\SDF'
+    if (Test-Path -LiteralPath $sdfTestData -PathType Container) {
+        $testDataDir = Join-Path $WebBin 'TestData'
+        New-Item -ItemType Directory -Path $testDataDir -Force | Out-Null
+        Get-ChildItem -LiteralPath $sdfTestData -File | Copy-Item -Destination $testDataDir -Force
+    }
 }
 
 function Get-TestSkipReason {
@@ -604,7 +757,10 @@ function Write-Summary {
 
 $testsToRun = Resolve-TestNames -Requested $Test
 if ($List) {
-    Write-Host "Available MapGuide web/API test suites (Configuration: $Configuration)" -ForegroundColor Cyan
+    Write-Host "Available MapGuide web/API test suites (Configuration: $Configuration, BuildSystem: $BuildSystem)" -ForegroundColor Cyan
+    if ($BuildSystem -eq 'CMake') {
+        Write-Host "  Build  : $CMakeRoot"
+    }
     Write-Host "  Server : $ServerExe run"
     Write-Host "  Web cfg: $WebConfigPath"
     Write-Host "  API cfg: $BindingWebConfigPath (generated for test-runner resource paths)"
@@ -622,6 +778,10 @@ if ($List) {
     Write-Host ''
     Write-Host 'The runner refuses an already-running mgserver, starts one server for the selected suites, and stops it afterward.'
     return
+}
+
+if ($BuildSystem -eq 'CMake') {
+    Initialize-CMakeWebTestEnvironment
 }
 
 if (@($testsToRun | Where-Object { $_ -ne 'Web' }).Count -gt 0) {

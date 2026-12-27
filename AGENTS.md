@@ -229,6 +229,12 @@ mapguide_dbg.bat -w=server      REM then the per-change loop
 
 - `-Configuration` selects the tree (`Debug` → `fdo-dbg`, `Release` → `fdo-rel`); the default is
   `Debug`.
+- `-BuildSystem CMake` (with `-Configuration`) runs the suites from the CMake build tree
+  (`fdo-cmake-build\{dbg64,rel64}`, the `fdo-build\windows-<debug|release>` preset tree, or
+  `-CMakeBuildDir <dir>`) instead of the legacy in-tree `Bin\Win64\<Config>` output. The suites run
+  from their CMake binary directories with the executable in the `<Configuration>` subdirectory, and
+  `TestData`, the SDF golden masters, the SHP cleanup script and `MSTest.mdb`/`Lidar.mdb` are restored
+  from the `fdo-dbg`/`fdo-rel` source tree. The default remains `Legacy`.
 - `-Test` takes one or more suite names (case-insensitive): `FdoCore`, `Gdal`, `MySql`, `OdbcAccess`,
   `OdbcDbase`, `OdbcExcel`, `OdbcMySql`, `OdbcOracle`, `OdbcSqlServer`, `OdbcText`, `Ogr`, `PostGis`,
   `Sdf`, `Shp`, `Sqlite`, `SqlServerSpatial`, `Wfs`, `Wms`, plus the pseudo-names `All` (the default)
@@ -286,6 +292,12 @@ test.
 - `-Configuration` selects the tree (`Release` → `MgDev\Server\bin\Release64`, `Debug` →
   `MgDev\Server\bin\Debug64`). The default is `Release`, unlike the FDO runner, because Release is the
   configuration that is normally built here; a Debug pass does not validate Release and vice versa.
+- `-BuildSystem CMake` runs the scopes against a CMake build tree instead
+  (`mg-cmake-build\{rel64,dbg64}`, the `mgdev-build-windows-v142-<release|debug>` preset tree, or
+  `-CMakeBuildDir <dir>`), from `<build>\Server\src\Core\<Configuration>` beside `UnitTestFiles`. The
+  runner links the staged FDO runtime and the CMake-built CS-Map dictionaries the server expects
+  beside the binary and prepends the product, OEM and FDO DLL directories to `PATH`.
+  `Run-WebTests.ps1` accepts the same switch. The default remains `Legacy`.
 - A Debug run needs the Debug FDO SDK staged first, because `mapguide_dbg_setup.bat` stages
   `fdo-build\dbg64\Fdo` into `MgDev\Oem\FDO\Lib64\Debug64` and `MgDev\Oem\FDO\Bin\Debug64`, and those
   folders do not exist until `fdo_dbg.bat` has been run. With the Debug FDO never staged,
