@@ -6,6 +6,9 @@
 /mgcommon
 /mg-install
 /mg-cmake-build
+/mgdev-build-*
+/MgDev/vcpkg_installed
+/vcpkg_installed
 /MgInstantSetup
 /MgDev
 /Installer

@@ -10,6 +10,7 @@ set "INSTALL_DIR="
 set "FDO_CLEAN="
 set "FDO_ONLY_CONFIGURE="
 set "FDO_SKIP_INSTALL="
+set "FDO_CMAKE_USES_VCPKG="
 set "EXTRA_CONFIGURE_ARGS="
 
 REM ===========================================================================
@@ -22,6 +23,10 @@ REM  consumed by mapguide_rel_setup.bat).
 REM
 REM  The Debug configuration uses the fdo-dbg tree and stages into
 REM  fdo-build\dbg64\Fdo, which mapguide_dbg_setup.bat consumes.
+REM
+REM  By default the build uses the legacy prebuilt Thirdparty tree.  Pass
+REM  -vcpkg to opt in to the vcpkg manifest third-party libraries instead
+REM  (FDO_USE_VCPKG=ON with the vcpkg CMake toolchain).
 REM
 REM  Run "fdo_cmake.bat -h" for the available options. The legacy MSBuild
 REM  wrappers (fdo_rel.bat / fdo_dbg.bat) are unchanged and remain available
@@ -43,6 +48,7 @@ if /I "%~1"=="-out"              goto get_install_dir
 if /I "%~1"=="-clean"            goto set_clean
 if /I "%~1"=="-only-configure"   goto set_only_configure
 if /I "%~1"=="-no-install"       goto set_skip_install
+if /I "%~1"=="-vcpkg"            goto set_vcpkg
 REM Anything else is forwarded to the cmake configure step unchanged. Quote
 REM arguments that contain '=' so cmd.exe does not split them, for example
 REM "fdo_cmake.bat -DFDO_WITH_ALL_PROVIDERS=ON".
@@ -88,6 +94,11 @@ set "FDO_SKIP_INSTALL=1"
 shift
 goto parse_args
 
+:set_vcpkg
+set "FDO_CMAKE_USES_VCPKG=1"
+shift
+goto parse_args
+
 :args_parsed
 if /I "%FDO_CMAKE_CONFIG%"=="Debug" goto config_debug
 if /I "%FDO_CMAKE_CONFIG%"=="Release" goto config_release
@@ -113,6 +124,10 @@ goto config_ready
 if not exist "%FDO_SRC%\CMakeLists.txt" goto error_no_fdo_src
 if not exist "%FDO_SRC%\CMakePresets.json" goto error_no_fdo_src
 if not exist "%FDO_SRC%\Thirdparty" goto error_no_thirdparty
+if defined FDO_CMAKE_USES_VCPKG (
+    if not exist "%FDO_SRC%\vcpkg.json" goto error_no_vcpkg_support
+    if not exist "%FDO_SRC%\cmake\toolchains\vcpkg.cmake" goto error_no_vcpkg_support
+)
 
 REM Locate Visual Studio and its generator. vswhere reports the installed
 REM major version, which selects the matching Visual Studio generator name.
@@ -172,20 +187,27 @@ if exist "%VSINSTALL%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cma
 if not defined CMAKE_EXE for /f "delims=" %%C in ('where cmake 2^>nul') do if not defined CMAKE_EXE set "CMAKE_EXE=%%C"
 if not defined CMAKE_EXE goto error_no_cmake
 
-REM Third-party roots, matching the legacy fdo_rel.bat / setenvironment.bat.
-if not defined FDOTHIRDPARTY if exist "%FDO_SRC%\Thirdparty" set "FDOTHIRDPARTY=%FDO_SRC%\Thirdparty"
+REM The Oracle SDK is external in both modes.  The legacy third-party and
+REM MySQL/PostgreSQL roots are only defaulted when vcpkg is not selected.
 if not defined FDOORACLE if exist "%SCRIPT_DIR%fdo_rdbms_thirdparty\oracle_x64\instantclient_12_2\sdk" set "FDOORACLE=%SCRIPT_DIR%fdo_rdbms_thirdparty\oracle_x64\instantclient_12_2\sdk"
+if defined FDO_CMAKE_USES_VCPKG goto legacy_roots_done
+if not defined FDOTHIRDPARTY if exist "%FDO_SRC%\Thirdparty" set "FDOTHIRDPARTY=%FDO_SRC%\Thirdparty"
 if not defined FDOMYSQL if exist "%SCRIPT_DIR%fdo_rdbms_thirdparty\mysql_x64" set "FDOMYSQL=%SCRIPT_DIR%fdo_rdbms_thirdparty\mysql_x64"
 if not defined FDOPOSTGRESQL if exist "%SCRIPT_DIR%fdo_rdbms_thirdparty\pgsql" set "FDOPOSTGRESQL=%SCRIPT_DIR%fdo_rdbms_thirdparty\pgsql"
+:legacy_roots_done
 
 REM The legacy build includes KingOracle whenever the Oracle SDK is found.
 set "PROVIDER_ARGS="
 if defined FDOORACLE if exist "%FDOORACLE%" set "PROVIDER_ARGS=-DFDO_WITH_KINGORACLE=ON"
 
+if defined FDO_CMAKE_USES_VCPKG goto xerces_ready
 if exist "%FDO_SRC%\Thirdparty\apache\xerces\src\xercesc\util\Xerces_autoconf_config.hpp" goto xerces_ready
 echo [WARNING]: %FDO_SRC%\Thirdparty\apache\xerces\src\xercesc\util\Xerces_autoconf_config.hpp is missing.
 echo Run the legacy third-party build once ^(fdo_rel.bat or fdo_dbg.bat without -ntp^) to regenerate the prebuilt third-party headers.
 :xerces_ready
+
+set "VCPKG_MODE_DESC=legacy Thirdparty (pass -vcpkg to opt in)"
+if defined FDO_CMAKE_USES_VCPKG set "VCPKG_MODE_DESC=vcpkg manifest"
 
 echo.
 echo FDO_CMAKE_CONFIG = %FDO_CMAKE_CONFIG%
@@ -195,10 +217,12 @@ echo INSTALL_DIR      = %INSTALL_DIR%
 echo VSINSTALL        = %VSINSTALL%
 echo VSGENERATOR      = %VSGENERATOR%
 echo CMAKE_EXE        = %CMAKE_EXE%
-echo FDOTHIRDPARTY    = %FDOTHIRDPARTY%
+echo VCPKG_MODE       = %VCPKG_MODE_DESC%
+if defined VCPKG_ROOT echo VCPKG_ROOT       = %VCPKG_ROOT%
+if not defined FDO_CMAKE_USES_VCPKG echo FDOTHIRDPARTY    = %FDOTHIRDPARTY%
 echo FDOORACLE        = %FDOORACLE%
-echo FDOMYSQL         = %FDOMYSQL%
-echo FDOPOSTGRESQL    = %FDOPOSTGRESQL%
+if not defined FDO_CMAKE_USES_VCPKG echo FDOMYSQL         = %FDOMYSQL%
+if not defined FDO_CMAKE_USES_VCPKG echo FDOPOSTGRESQL    = %FDOPOSTGRESQL%
 if defined PROVIDER_ARGS echo PROVIDER_ARGS    = %PROVIDER_ARGS%
 echo.
 
@@ -210,13 +234,25 @@ if exist "%BUILD_DIR%" (
 )
 :skip_clean
 
+if not exist "%BUILD_DIR%\CMakeCache.txt" goto check_mode_done
+findstr /I /C:"CMAKE_TOOLCHAIN_FILE" "%BUILD_DIR%\CMakeCache.txt" | findstr /I /C:"vcpkg" >nul
+if not errorlevel 1 goto cache_has_vcpkg
+if defined FDO_CMAKE_USES_VCPKG goto error_vcpkg_mode_mismatch
+goto check_mode_done
+:cache_has_vcpkg
+if not defined FDO_CMAKE_USES_VCPKG goto error_vcpkg_mode_mismatch
+:check_mode_done
+
 if exist "%BUILD_DIR%" goto build_dir_ready
 mkdir "%BUILD_DIR%"
 if errorlevel 1 goto error
 :build_dir_ready
 
+set "VCPKG_CONFIGURE_ARGS=-DFDO_USE_VCPKG=OFF -DCMAKE_TOOLCHAIN_FILE= -DFDO_USE_MARIADB=OFF"
+if defined FDO_CMAKE_USES_VCPKG set "VCPKG_CONFIGURE_ARGS=-DFDO_USE_VCPKG=ON -DFDO_USE_MARIADB=ON"
+
 echo [cmake]: configuring %FDO_CMAKE_CONFIG% (preset %PRESET_NAME%, generator %VSGENERATOR%)
-"%CMAKE_EXE%" --preset %PRESET_NAME% -S "%FDO_SRC%" -G "%VSGENERATOR%" -B "%BUILD_DIR%" -DCMAKE_INSTALL_PREFIX="%INSTALL_DIR%" %PROVIDER_ARGS% %EXTRA_CONFIGURE_ARGS%
+"%CMAKE_EXE%" --preset %PRESET_NAME% -S "%FDO_SRC%" -G "%VSGENERATOR%" -B "%BUILD_DIR%" -DCMAKE_INSTALL_PREFIX="%INSTALL_DIR%" %PROVIDER_ARGS% %VCPKG_CONFIGURE_ARGS% %EXTRA_CONFIGURE_ARGS%
 if errorlevel 1 goto error_configure
 if defined FDO_ONLY_CONFIGURE goto done
 
@@ -256,6 +292,8 @@ echo                          (default fdo-build\rel64\Fdo or dbg64\Fdo).
 echo     -clean               Remove the build directory before configuring.
 echo     -only-configure      Stop after configure/generate.
 echo     -no-install          Skip cmake --install.
+echo     -vcpkg               Opt in to the vcpkg manifest third-party libraries
+echo                          (default uses the legacy Thirdparty tree).
 echo     -h, -help, -?        Show this help and exit.
 echo.
 echo Any other argument is forwarded to the cmake configure step unchanged.
@@ -264,17 +302,24 @@ echo     fdo_cmake.bat "-DFDO_WITH_ALL_PROVIDERS=ON"
 echo     fdo_cmake.bat "-DFDO_ALLOW_NON_V142=ON"
 echo     fdo_cmake.bat "-DFDO_BUILD_MANAGED=OFF"
 echo.
-echo Prerequisites: the prebuilt Windows third-party libraries under
-echo fdo-rel\Thirdparty (or FDOTHIRDPARTY), and optionally the MySQL,
+echo Prerequisites: without -vcpkg, the prebuilt Windows third-party libraries
+echo under fdo-rel\Thirdparty (or FDOTHIRDPARTY), and optionally the MySQL,
 echo PostgreSQL and Oracle clients under fdo_rdbms_thirdparty (or
 echo FDOMYSQL, FDOPOSTGRESQL and FDOORACLE; KingOracle is enabled when
-echo FDOORACLE is found). The wrapper selects the Visual Studio generator
-echo it finds, calls vcvarsall with the v142 toolset and prefers the CMake
-echo bundled with Visual Studio.
+echo FDOORACLE is found).  With -vcpkg, third-party libraries come from the
+echo source tree's vcpkg manifest; the vcpkg bundled with Visual Studio is
+echo found automatically or set VCPKG_ROOT to another vcpkg installation,
+echo and only the external Oracle client is taken from fdo_rdbms_thirdparty.
+echo Use -clean when switching an existing build directory between legacy
+echo and -vcpkg configurations.
+echo The wrapper selects the Visual Studio generator it finds, calls
+echo vcvarsall with the v142 toolset and prefers the CMake bundled with
+echo Visual Studio.
 echo.
 echo Examples:
 echo     fdo_cmake_rel.bat -clean
 echo     fdo_cmake_dbg.bat -only-configure
+echo     fdo_cmake_rel.bat -vcpkg -clean
 echo     fdo_cmake_rel.bat "-DFDO_BUILD_MANAGED=OFF"
 echo.
 exit /B 0
@@ -297,6 +342,15 @@ exit /B 1
 
 :error_no_thirdparty
 echo [ERROR]: Prebuilt FDO third-party tree not found at %FDO_SRC%\Thirdparty
+exit /B 1
+
+:error_no_vcpkg_support
+echo [ERROR]: %FDO_SRC% does not contain the vcpkg manifest or cmake\toolchains\vcpkg.cmake
+exit /B 1
+
+:error_vcpkg_mode_mismatch
+echo [ERROR]: %BUILD_DIR% was configured with a different third-party mode.
+echo Run with -clean, or pass the same -vcpkg setting used to create the build.
 exit /B 1
 
 :error_no_vs

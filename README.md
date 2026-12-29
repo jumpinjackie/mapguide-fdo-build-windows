@@ -73,32 +73,64 @@ wrappers) is an alternate Windows build that drives the `MgDev` CMake build with
 instead of the legacy MSBuild projects. The legacy wrappers (`mapguide_rel.bat` /
 `mapguide_dbg.bat`) are unchanged and remain the reference build.
 
-Prerequisites are the same as for the legacy build: stage the FDO SDK first
-(`mapguide_rel_setup.bat` or `mapguide_dbg_setup.bat`), and have the OEM libraries and the prebuilt
-`MgDev\Oem\php` / `MgDev\Oem\httpd` in place. The wrapper finds the installed Visual Studio (2019,
-2022 or 2026), calls `vcvarsall.bat x86_amd64 -vcvars_ver=14.29`, prefers the CMake bundled with
-Visual Studio and takes `SWIG_DIR`, `JAVA_HOME`, `ANT_HOME` and `DOTNET` from the environment
-(with the usual local defaults when they are not set).
+Prerequisites: stage the FDO SDK first with `mapguide_rel_setup.bat` or `mapguide_dbg_setup.bat`
+(the FDO CMake build is `fdo_cmake_rel.bat` / `fdo_cmake_dbg.bat`), and have the prebuilt
+`MgDev\Oem\php` / `MgDev\Oem\httpd` trees in place (they are tracked in the source tree). Without
+`-vcpkg`, the vendored OEM libraries (ACE, DBXML/Xerces-C/XQilla/Berkeley DB, DWF Toolkit,
+FreeType/JPEG/PNG/zlib/GD, GEOS, JsonCpp) are built by the CMake build itself from
+`MgDev\Oem\Oem.sln` with MSBuild (`MG_WIN_BUILD_OEM`, default ON), so a clean checkout needs no
+legacy `-w=oem` build first; the CMake build of CS-Map and minizip is unchanged. Set
+`-DMG_WIN_BUILD_OEM=OFF` (or pass `-no-oem` to the wrapper) to consume an existing prebuilt `Oem`
+tree instead. With `-vcpkg`, the `MgDev\vcpkg.json` manifest supplies ACE, GEOS, xerces-c, libgd,
+zlib, libpng, libjpeg-turbo, freetype, jsoncpp, minizip, tclap, cpp-httplib and Catch2 (ACE, GEOS,
+xerces-c and libgd dynamic, the rest static through the overlay triplets); FDO, DBXML/XQilla, CS-Map,
+the DWF Toolkit and the vendored AGG sources remain from `Oem`, and the Oem MSBuild step builds only
+the DBXML/XQilla/XercesLib/DWF subset (DBXML/XQilla keep their private `xerces-c_3_1mg` runtime beside
+the server and tools while the core links vcpkg xerces-c 3.3). The vcpkg bundled with Visual Studio
+is found automatically or set `VCPKG_ROOT`. vcpkg mode compiles the product as C++17
+(`/std:c++17` on MSVC) because the ACE 8 headers require it; non-vcpkg builds keep the legacy
+compiler flags. The Windows presets use vcpkg for Visual Studio
+Open Folder builds; `mapguide_cmake.bat` clears the preset toolchain unless `-vcpkg` is passed,
+keeping the legacy OEM default. Use `-clean` when switching a build directory between the two modes.
+The wrapper finds the installed Visual Studio (2019, 2022 or 2026), calls
+`vcvarsall.bat x86_amd64 -vcvars_ver=14.29`, prefers the CMake bundled with Visual Studio and takes
+`SWIG_DIR`, `JAVA_HOME`, `ANT_HOME` and `DOTNET` from the environment (with the usual local
+defaults when they are not set).
 
 ```
-mapguide_cmake_rel.bat            REM configure, build, Fusion/test-pack staging, install -> mg-install\rel64
+mapguide_cmake_rel.bat            REM configure, build (incl. Oem libraries), Fusion/test-pack staging, install -> mg-install\rel64
 mapguide_cmake_dbg.bat            REM Debug equivalent -> mg-install\dbg64 (Release-only test pack skipped)
+mapguide_cmake_rel.bat -vcpkg -clean   REM opt in to vcpkg manifest third-party libraries
 mapguide_cmake.bat -configuration Release -clean
 ```
 
 The build directory defaults to `mg-cmake-build\rel64` or `mg-cmake-build\dbg64`; the install
 prefix defaults to `mg-install\rel64` or `mg-install\dbg64`. Options: `-c`/`-config`/
 `-configuration <Release|Debug>`, `-b`/`-build <dir>`, `-o`/`-out <dir>`, `-clean`,
-`-only-configure`, `-no-fusion`, `-no-testpack`, `-no-install`. Any other argument is forwarded to
-the CMake configure step (quote arguments containing `=`, for example
-`"-DMG_ALLOW_NON_V142=ON"`). The CMake side is documented in `MgDev\CMake_README.txt` and
-`MgDev\CMakePresets.json`. Build one configuration at a time; the Release-only test pack needs the
-Release build.
+`-only-configure`, `-no-fusion`, `-no-testpack`, `-no-install`, `-no-oem` (skip the MSBuild
+`Oem\Oem.sln` build, `MG_WIN_BUILD_OEM=OFF`), `-vcpkg` (opt in to the vcpkg manifest third-party
+libraries). Any other argument is forwarded to the CMake configure step (quote arguments containing
+`=`, for example `"-DMG_ALLOW_NON_V142=ON"`). Use `-clean` when switching a build directory between
+legacy and `-vcpkg` configurations. The CMake side is documented in `MgDev\CMake_README.txt` and
+`MgDev\CMakePresets.json`; the Windows presets include `windows-v142-release`/`-debug` (Visual
+Studio 17 2022 generator) and `windows-v142-release-vs2026`/`-debug-vs2026` (Visual Studio 18 2026
+generator) for Visual Studio's Open Folder CMake integration, and the Linux presets include
+`linux-vcpkg-release`/`linux-vcpkg-debug`. Build one configuration at a time; the Release-only test
+pack needs the Release build.
 
 The CMake install stages the same `Server`, `Web`, `CS-Map`, `pdbs`, `Snapshot`, `nuget` and `Test`
 layout as the legacy wrapper, but installer/InstantSetup packaging is not part of it yet, so
 `mg-install\{rel64,dbg64}` does not contain the `Setup` directory, the InstantSetup executable or
 the `pdbs.7z` archive produced by `mapguide_*.bat`.
+
+The OEM libraries are built by a `WindowsOemThirdparty` external project that runs MSBuild on
+`MgDev\Oem\Oem.sln` for the configuration being built (Release maps to `Release|x64`, Debug to
+`Debug|x64`); every CMake target depends on it, so `cmake --build <dir> --config <cfg>` (and
+Visual Studio's Build All when the folder is opened through the presets) builds the whole stack.
+In vcpkg mode the external project builds only the excluded Oem projects (DWF, DBXML/XQilla and
+its private legacy Xerces) while the vcpkg manifest packages supply the rest. `MgDev\Oem\php` and
+`MgDev\Oem\httpd` remain prebuilt tracked inputs, and the FDO SDK at `MgDev\Oem\FDO` remains the
+one external staged prerequisite.
 
 ### FDO
 
@@ -107,32 +139,40 @@ the `fdo-rel` / `fdo-dbg` CMake build and installs the SDK into `fdo-build\rel64
 `fdo-build\dbg64\Fdo` — the `Bin`, `Lib` and `Inc` layout `mapguide_rel_setup.bat` and
 `mapguide_dbg_setup.bat` consume.
 
-Prerequisites: the prebuilt third-party libraries under `fdo-rel\Thirdparty` / `fdo-dbg\Thirdparty`
-(or `FDOTHIRDPARTY`), and optionally the MySQL, PostgreSQL and Oracle clients under
-`fdo_rdbms_thirdparty` (or `FDOMYSQL`, `FDOPOSTGRESQL` and `FDOORACLE`); the wrapper fills those
-roots when they are not set and enables KingOracle when the Oracle SDK is found, as the legacy
-wrapper does. The legacy third-party build also generates headers into the third-party tree (for
-example `Thirdparty\apache\xerces\src\xercesc\util\Xerces_autoconf_config.hpp`); if those generated
-files have been cleaned from a tree, run the legacy `fdo_rel.bat` / `fdo_dbg.bat` once (without
-`-ntp`) to regenerate them. The wrapper selects the installed Visual Studio generator, calls
+By default the wrapper uses the legacy third-party libraries under `fdo-rel\Thirdparty` /
+`fdo-dbg\Thirdparty` (or `FDOTHIRDPARTY`); pass `-vcpkg` to opt in to the vcpkg manifest
+third-party libraries (`FDO_USE_VCPKG=ON` with `cmake/toolchains/vcpkg.cmake`). With `-vcpkg` the
+wrapper finds Visual Studio's bundled vcpkg automatically or uses `VCPKG_ROOT` when set, and only
+the external Oracle client is taken from `fdo_rdbms_thirdparty` (or `FDOORACLE`). Without `-vcpkg`,
+the optional MySQL, PostgreSQL and Oracle clients come from `fdo_rdbms_thirdparty` (or `FDOMYSQL`,
+`FDOPOSTGRESQL` and `FDOORACLE`); the wrapper fills those roots when they are not set and enables
+KingOracle when the Oracle SDK is found, as the legacy wrapper does. Without `-vcpkg` the legacy
+third-party build also generates headers into the third-party tree (for example
+`Thirdparty\apache\xerces\src\xercesc\util\Xerces_autoconf_config.hpp`); if those generated files
+have been cleaned from a tree, run the legacy `fdo_rel.bat` / `fdo_dbg.bat` once (without `-ntp`)
+to regenerate them. The wrapper selects the installed Visual Studio generator, calls
 `vcvarsall.bat` with the v142 toolset and prefers the CMake bundled with Visual Studio.
 
 ```
 fdo_cmake_rel.bat                 REM configure, build, install -> fdo-build\rel64\Fdo
 fdo_cmake_dbg.bat                 REM Debug equivalent -> fdo-build\dbg64\Fdo
+fdo_cmake_rel.bat -vcpkg -clean   REM opt in to vcpkg manifest third-party libraries
 fdo_cmake.bat -configuration Release -clean
 ```
 
 The build directory defaults to `fdo-cmake-build\rel64` or `fdo-cmake-build\dbg64`; the install
 directory defaults to `fdo-build\rel64\Fdo` or `fdo-build\dbg64\Fdo`. Options: `-c`/`-config`/
 `-configuration <Release|Debug>`, `-b`/`-build <dir>`, `-o`/`-out <dir>`, `-clean`,
-`-only-configure`, `-no-install`. Any other argument is forwarded to the CMake configure step (quote
-arguments containing `=`, for example `"-DFDO_BUILD_MANAGED=OFF"` or
+`-only-configure`, `-no-install`, `-vcpkg`. Use `-clean` when switching an existing build
+directory between legacy and `-vcpkg` configurations. Any other argument is forwarded to the CMake
+configure step (quote arguments containing `=`, for example `"-DFDO_BUILD_MANAGED=OFF"` or
 `"-DFDO_WITH_ALL_PROVIDERS=ON"`). The CMake side is documented in `fdo-rel\CMake__README.txt`
 (section XI) and `fdo-rel\CMakePresets.json`; the Windows presets build the standard providers
 (SDF, SHP, SQLite, OGR, GDAL, WFS, WMS, GenericRdbms), the unit-test targets and the managed
-assemblies. The install overlays the existing `Fdo\Bin`, `Fdo\Lib` and `Fdo\Inc` directories.
-Build one configuration at a time.
+assemblies. The Windows presets use vcpkg for Visual Studio folder-open builds; `fdo_cmake.bat`
+clears the preset toolchain unless `-vcpkg` is passed, keeping the legacy Thirdparty default. The
+install overlays the existing `Fdo\Bin`, `Fdo\Lib` and `Fdo\Inc` directories. Build one
+configuration at a time.
 
 `Run-FdoTests.ps1 -BuildSystem CMake` runs the FDO suites from the CMake build tree instead of the
 legacy in-tree `Bin\Win64\<Config>` output. It uses `fdo-cmake-build\{dbg64,rel64}` by default (or
@@ -709,7 +749,7 @@ than one per scope.
   suites read it as `../UnitTestFiles`, which is why the runner works from the build output.
 * `-BuildSystem CMake` runs the scopes against an out-of-source CMake build tree instead: the
   `mg-cmake-build\{rel64,dbg64}` tree produced by `mapguide_cmake_rel.bat`/`mapguide_cmake_dbg.bat`
-  (or the preset tree `mgdev-build-windows-v142-<release|debug>`, or the directory named by
+  (or the preset tree `mgdev-build-windows-v142-<release|debug>[-vs2026]`, or the directory named by
   `-CMakeBuildDir`). The server is run from `<build>\Server\src\Core\<Configuration>` beside
   `UnitTestFiles`, and before the run the script links the staged FDO runtime
   (`MgDev\Oem\FDO\Bin\<Configuration>64`) into `<build>\Server\src\Core\<Configuration>\FDO`, links
@@ -778,7 +818,7 @@ web configuration under `testlogs` with absolute resource and dictionary paths s
 initialize from its own working directory.
 
 `-BuildSystem CMake` selects a CMake build tree (`mg-cmake-build\{rel64,dbg64}`, the
-`mgdev-build-windows-v142-<release|debug>` preset tree, or `-CMakeBuildDir <dir>`) for `mgserver`
+`mgdev-build-windows-v142-<release|debug>[-vs2026]` preset tree, or `-CMakeBuildDir <dir>`) for `mgserver`
 and `WebTestRunner`, with the binding runners still taken from `mg-install\{rel64,dbg64}`. Before
 running, the script prepares the same runtime layout the legacy PostBuild steps produce, inside the
 build tree only: it links the staged FDO runtime and CMake-built CS-Map dictionaries beside

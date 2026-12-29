@@ -12,6 +12,8 @@ set "MG_ONLY_CONFIGURE="
 set "MG_SKIP_FUSION="
 set "MG_SKIP_TESTPACK="
 set "MG_SKIP_INSTALL="
+set "MG_SKIP_OEM="
+set "MG_CMAKE_USES_VCPKG="
 set "EXTRA_CONFIGURE_ARGS="
 
 REM ===========================================================================
@@ -43,6 +45,8 @@ if /I "%~1"=="-only-configure"   goto set_only_configure
 if /I "%~1"=="-no-fusion"        goto set_skip_fusion
 if /I "%~1"=="-no-testpack"      goto set_skip_testpack
 if /I "%~1"=="-no-install"       goto set_skip_install
+if /I "%~1"=="-no-oem"           goto set_skip_oem
+if /I "%~1"=="-vcpkg"            goto set_vcpkg
 REM Anything else is forwarded to the cmake configure step unchanged. Quote
 REM arguments that contain '=' so cmd.exe does not split them, for example
 REM "mapguide_cmake.bat -DMG_ALLOW_NON_V142=ON".
@@ -98,6 +102,16 @@ set "MG_SKIP_INSTALL=1"
 shift
 goto parse_args
 
+:set_skip_oem
+set "MG_SKIP_OEM=1"
+shift
+goto parse_args
+
+:set_vcpkg
+set "MG_CMAKE_USES_VCPKG=1"
+shift
+goto parse_args
+
 :args_parsed
 if /I "%MG_CMAKE_CONFIG%"=="Debug" goto config_debug
 if /I "%MG_CMAKE_CONFIG%"=="Release" goto config_release
@@ -121,6 +135,10 @@ goto config_ready
 if not exist "%MG_SRC%\CMakeLists.txt" goto error_no_mgdev
 if not exist "%MG_SRC%\CMakePresets.json" goto error_no_mgdev
 if not exist "%MG_SRC%\Oem\FDO\Inc" goto error_no_fdo
+if defined MG_CMAKE_USES_VCPKG (
+    if not exist "%MG_SRC%\vcpkg.json" goto error_no_vcpkg_support
+    if not exist "%MG_SRC%\cmake\toolchains\vcpkg.cmake" goto error_no_vcpkg_support
+)
 
 REM The version stamp written by mapguide_*_setup.bat feeds MG_VERSION_REV.
 set "MG_VER_MAJOR=4"
@@ -205,6 +223,10 @@ echo INSTALL_DIR     = %INSTALL_DIR%
 echo VSINSTALL       = %VSINSTALL%
 echo VSGENERATOR     = %VSGENERATOR%
 echo CMAKE_EXE       = %CMAKE_EXE%
+set "VCPKG_MODE_DESC=legacy OEM (pass -vcpkg to opt in)"
+if defined MG_CMAKE_USES_VCPKG set "VCPKG_MODE_DESC=vcpkg manifest"
+echo VCPKG_MODE      = %VCPKG_MODE_DESC%
+if defined VCPKG_ROOT echo VCPKG_ROOT      = %VCPKG_ROOT%
 echo SWIG_DIR        = %SWIG_DIR%
 echo JAVA_HOME       = %JAVA_HOME%
 echo ANT_HOME        = %ANT_HOME%
@@ -220,13 +242,27 @@ if exist "%BUILD_DIR%" (
 )
 :skip_clean
 
+if not exist "%BUILD_DIR%\CMakeCache.txt" goto check_mode_done
+findstr /I /C:"CMAKE_TOOLCHAIN_FILE" "%BUILD_DIR%\CMakeCache.txt" | findstr /I /C:"vcpkg" >nul
+if not errorlevel 1 goto cache_has_vcpkg
+if defined MG_CMAKE_USES_VCPKG goto error_vcpkg_mode_mismatch
+goto check_mode_done
+:cache_has_vcpkg
+if not defined MG_CMAKE_USES_VCPKG goto error_vcpkg_mode_mismatch
+:check_mode_done
+
 if exist "%BUILD_DIR%" goto build_dir_ready
 mkdir "%BUILD_DIR%"
 if errorlevel 1 goto error
 :build_dir_ready
 
+if defined MG_SKIP_OEM set "EXTRA_CONFIGURE_ARGS=%EXTRA_CONFIGURE_ARGS% -DMG_WIN_BUILD_OEM=OFF"
+
+set "VCPKG_CONFIGURE_ARGS=-DMG_USE_VCPKG=OFF -DCMAKE_TOOLCHAIN_FILE="
+if defined MG_CMAKE_USES_VCPKG set "VCPKG_CONFIGURE_ARGS=-DMG_USE_VCPKG=ON"
+
 echo [cmake]: configuring %MG_CMAKE_CONFIG% (preset %PRESET_NAME%, generator %VSGENERATOR%)
-"%CMAKE_EXE%" --preset %PRESET_NAME% -S "%MG_SRC%" -G "%VSGENERATOR%" -B "%BUILD_DIR%" -DCMAKE_INSTALL_PREFIX="%INSTALL_DIR%" %VERSION_ARGS% %EXTRA_CONFIGURE_ARGS%
+"%CMAKE_EXE%" --preset %PRESET_NAME% -S "%MG_SRC%" -G "%VSGENERATOR%" -B "%BUILD_DIR%" -DCMAKE_INSTALL_PREFIX="%INSTALL_DIR%" %VCPKG_CONFIGURE_ARGS% %VERSION_ARGS% %EXTRA_CONFIGURE_ARGS%
 if errorlevel 1 goto error_configure
 if defined MG_ONLY_CONFIGURE goto done
 
@@ -263,10 +299,11 @@ echo     mapguide_cmake_rel.bat [options]     (Release configuration)
 echo     mapguide_cmake_dbg.bat [options]     (Debug configuration)
 echo.
 echo With no options the Release configuration is configured with the
-echo windows-v142-release preset, built, staged (Fusion and Release test
-echo pack) and installed to mg-install\rel64. Debug builds use the
-echo windows-v142-debug preset and mg-install\dbg64; the Release-only
-echo test pack step is skipped for Debug.
+echo windows-v142-release preset, built (including the vendored OEM
+echo libraries from Oem\Oem.sln when MG_WIN_BUILD_OEM=ON, the default),
+echo staged (Fusion and Release test pack) and installed to
+echo mg-install\rel64. Debug builds use the windows-v142-debug preset and
+echo mg-install\dbg64; the Release-only test pack step is skipped for Debug.
 echo.
 echo Options:
 echo     -c, -config, -configuration ^<name^>
@@ -280,6 +317,12 @@ echo     -only-configure      Stop after configure/generate.
 echo     -no-fusion           Skip the WindowsStageFusion step.
 echo     -no-testpack         Skip the WindowsTestPack step.
 echo     -no-install          Skip cmake --install.
+echo     -no-oem              Skip building the OEM libraries with MSBuild
+echo                          (MG_WIN_BUILD_OEM=OFF); requires an already
+echo                          built Oem tree.
+echo     -vcpkg               Opt in to the vcpkg manifest third-party
+echo                          libraries (default configures the preset without
+echo                          the vcpkg toolchain and uses the legacy OEM path).
 echo     -h, -help, -?        Show this help and exit.
 echo.
 echo Any other argument is forwarded to the cmake configure step unchanged.
@@ -287,16 +330,25 @@ echo Quote arguments containing '=', for example:
 echo     mapguide_cmake.bat "-DMG_ALLOW_NON_V142=ON"
 echo.
 echo Prerequisites: stage the FDO SDK first with mapguide_rel_setup.bat or
-echo mapguide_dbg_setup.bat, and have the OEM libraries and prebuilt
-echo Oem\php / Oem\httpd in place. The wrapper selects the Visual Studio
-echo generator it finds, calls vcvarsall with the v142 toolset and prefers
-echo the CMake bundled with Visual Studio. SWIG_DIR, JAVA_HOME, ANT_HOME
-echo and DOTNET are taken from the environment, with the usual local
-echo defaults when they are not set.
+echo mapguide_dbg_setup.bat. Oem\php and Oem\httpd are prebuilt and tracked
+echo in the source tree. Without -vcpkg the OEM libraries (ACE, dbxml/
+echo Xerces/XQilla/DWF/GD/GEOS/JsonCpp) are built from Oem\Oem.sln with
+echo MSBuild as part of the CMake build. With -vcpkg the third-party
+echo libraries come from the vcpkg manifest (ACE, GEOS, xerces-c and libgd
+echo dynamic, the rest static through the overlay triplet) and the Oem build
+echo is reduced to DBXML/XQilla, its private legacy Xerces and the DWF
+echo Toolkit; the vcpkg bundled with Visual Studio is found automatically or
+echo set VCPKG_ROOT to another vcpkg installation. Use -clean when switching
+echo an existing build directory between legacy and -vcpkg configurations.
+echo The wrapper selects the Visual Studio generator it finds, calls
+echo vcvarsall with the v142 toolset and prefers the CMake bundled with
+echo Visual Studio. SWIG_DIR, JAVA_HOME, ANT_HOME and DOTNET are taken from
+echo the environment, with the usual local defaults when they are not set.
 echo.
 echo Examples:
 echo     mapguide_cmake_rel.bat -clean
 echo     mapguide_cmake_dbg.bat -only-configure
+echo     mapguide_cmake_rel.bat -vcpkg -clean
 echo     mapguide_cmake.bat -configuration Debug -o=D:\stage\dbg
 echo.
 exit /B 0
@@ -320,6 +372,15 @@ exit /B 1
 :error_no_fdo
 echo [ERROR]: FDO SDK not staged at %MG_SRC%\Oem\FDO
 echo Run mapguide_rel_setup.bat or mapguide_dbg_setup.bat first.
+exit /B 1
+
+:error_no_vcpkg_support
+echo [ERROR]: %MG_SRC% does not contain the vcpkg manifest or cmake\toolchains\vcpkg.cmake
+exit /B 1
+
+:error_vcpkg_mode_mismatch
+echo [ERROR]: %BUILD_DIR% was configured with a different third-party mode.
+echo Run with -clean, or pass the same -vcpkg setting used to create the build.
 exit /B 1
 
 :error_no_vs

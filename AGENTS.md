@@ -293,11 +293,13 @@ test.
   `MgDev\Server\bin\Debug64`). The default is `Release`, unlike the FDO runner, because Release is the
   configuration that is normally built here; a Debug pass does not validate Release and vice versa.
 - `-BuildSystem CMake` runs the scopes against a CMake build tree instead
-  (`mg-cmake-build\{rel64,dbg64}`, the `mgdev-build-windows-v142-<release|debug>` preset tree, or
+  (`mg-cmake-build\{rel64,dbg64}`, the `mgdev-build-windows-v142-<release|debug>[-vs2026]` preset tree, or
   `-CMakeBuildDir <dir>`), from `<build>\Server\src\Core\<Configuration>` beside `UnitTestFiles`. The
   runner links the staged FDO runtime and the CMake-built CS-Map dictionaries the server expects
-  beside the binary and prepends the product, OEM and FDO DLL directories to `PATH`.
-  `Run-WebTests.ps1` accepts the same switch. The default remains `Legacy`.
+  beside the binary and prepends the product, OEM and FDO DLL directories to `PATH`. When the build
+  tree was configured with `MG_USE_VCPKG=ON`, it prepends the matching vcpkg triplet `bin` (or
+  `debug\bin`) directory and the Oem DBXML runtime directory instead of the legacy ACE/GEOS/GD/JsonCpp
+  directories. `Run-WebTests.ps1` accepts the same switch. The default remains `Legacy`.
 - A Debug run needs the Debug FDO SDK staged first, because `mapguide_dbg_setup.bat` stages
   `fdo-build\dbg64\Fdo` into `MgDev\Oem\FDO\Lib64\Debug64` and `MgDev\Oem\FDO\Bin\Debug64`, and those
   folders do not exist until `fdo_dbg.bat` has been run. With the Debug FDO never staged,

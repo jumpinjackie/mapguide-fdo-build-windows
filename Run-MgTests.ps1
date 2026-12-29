@@ -44,7 +44,7 @@
     'CMake' reads the out-of-source CMake build tree produced by
     mapguide_cmake_rel.bat / mapguide_cmake_dbg.bat (mg-cmake-build\rel64 or
     dbg64) or by the windows-v142-release/debug presets
-    (mgdev-build-windows-v142-release/debug). It runs mgserver.exe from
+    (mgdev-build-windows-v142-release/debug, or the -vs2026 variants). It runs mgserver.exe from
     Server\src\Core\<Configuration> and reads the test data from
     Server\src\Core\UnitTestFiles. It also prepares the build-tree runtime
     prerequisites: an FDO directory beside mgserver.exe, the CS-Map
@@ -55,7 +55,7 @@
     The CMake build directory to use with -BuildSystem CMake. When omitted
     the runner uses mg-cmake-build\<rel64|dbg64> if it contains a
     CMakeCache.txt, otherwise the preset build directory
-    mgdev-build-windows-v142-<release|debug>.
+    mgdev-build-windows-v142-<release|debug> (or its -vs2026 variant).
 
 .PARAMETER Test
     One or more scopes to run. Names are case-insensitive.
@@ -172,9 +172,11 @@ function Resolve-CMakeBuildDir {
     if (Test-Path -LiteralPath (Join-Path $wrapperDir 'CMakeCache.txt') -PathType Leaf) {
         return $wrapperDir
     }
-    $presetDir = Join-Path $BuildRoot $cfg.PresetDir
-    if (Test-Path -LiteralPath (Join-Path $presetDir 'CMakeCache.txt') -PathType Leaf) {
-        return $presetDir
+    foreach ($presetDirName in @($cfg.PresetDir, "$($cfg.PresetDir)-vs2026")) {
+        $presetDir = Join-Path $BuildRoot $presetDirName
+        if (Test-Path -LiteralPath (Join-Path $presetDir 'CMakeCache.txt') -PathType Leaf) {
+            return $presetDir
+        }
     }
     return $wrapperDir
 }
@@ -309,6 +311,17 @@ function Test-TestModuleAge {
     }
 }
 
+function Get-CMakeCacheVariable {
+    param([string] $Name)
+    $cachePath = Join-Path $CMakeRoot 'CMakeCache.txt'
+    if (-not (Test-Path -LiteralPath $cachePath -PathType Leaf)) { return $null }
+    $pattern = '^{0}:[^=]*=(.*)$' -f [regex]::Escape($Name)
+    foreach ($line in Get-Content -LiteralPath $cachePath) {
+        if ($line -match $pattern) { return $Matches[1].Trim() }
+    }
+    return $null
+}
+
 # Prepares the build-tree runtime prerequisites of a CMake build: the FDO
 # runtime beside mgserver.exe (serverconfig.ini uses a relative FdoPath), the
 # CS-Map dictionaries path serverconfig.ini resolves relative to the server
@@ -352,17 +365,31 @@ function Initialize-CMakeTestEnvironment {
     $dllDirs.Add((Join-Path $CMakeRoot "Server\src\UnitTesting\$Configuration"))
 
     $oem = Join-Path $BuildRoot 'MgDev\Oem'
-    $oemConfig = if ($Configuration -eq 'Debug') {
-        @{ Ace = 'Debug'; Dbxml = 'Debug'; Geos = 'Debug64'; Gd = 'Debug64'; Json = 'Debug' }
+    $useVcpkg = ((Get-CMakeCacheVariable 'MG_USE_VCPKG') -ieq 'ON')
+    if ($useVcpkg) {
+        $vcpkgInstalled = Get-CMakeCacheVariable 'VCPKG_INSTALLED_DIR'
+        $vcpkgTriplet = Get-CMakeCacheVariable 'VCPKG_TARGET_TRIPLET'
+        if (-not [string]::IsNullOrWhiteSpace($vcpkgInstalled) -and -not [string]::IsNullOrWhiteSpace($vcpkgTriplet)) {
+            $vcpkgRoot = Join-Path $vcpkgInstalled $vcpkgTriplet
+            $vcpkgBin = if ($Configuration -eq 'Debug') { Join-Path $vcpkgRoot 'debug\bin' } else { Join-Path $vcpkgRoot 'bin' }
+            $dllDirs.Add($vcpkgBin)
+        }
+        $dbxmlConfig = if ($Configuration -eq 'Debug') { 'Debug' } else { 'Release' }
+        $dllDirs.Add((Join-Path $oem "dbxml\bin64\$dbxmlConfig"))
     }
     else {
-        @{ Ace = 'Release'; Dbxml = 'Release'; Geos = 'Release64'; Gd = 'Release64'; Json = 'Release' }
+        $oemConfig = if ($Configuration -eq 'Debug') {
+            @{ Ace = 'Debug'; Dbxml = 'Debug'; Geos = 'Debug64'; Gd = 'Debug64'; Json = 'Debug' }
+        }
+        else {
+            @{ Ace = 'Release'; Dbxml = 'Release'; Geos = 'Release64'; Gd = 'Release64'; Json = 'Release' }
+        }
+        $dllDirs.Add((Join-Path $oem "ACE\ACE_wrappers\lib64\$($oemConfig.Ace)"))
+        $dllDirs.Add((Join-Path $oem "dbxml\bin64\$($oemConfig.Dbxml)"))
+        $dllDirs.Add((Join-Path $oem "geos\VisualStudio\$($oemConfig.Geos)"))
+        $dllDirs.Add((Join-Path $oem "gd\build\win32\gd\$($oemConfig.Gd)"))
+        $dllDirs.Add((Join-Path $oem "jsoncpp\lib64\$($oemConfig.Json)"))
     }
-    $dllDirs.Add((Join-Path $oem "ACE\ACE_wrappers\lib64\$($oemConfig.Ace)"))
-    $dllDirs.Add((Join-Path $oem "dbxml\bin64\$($oemConfig.Dbxml)"))
-    $dllDirs.Add((Join-Path $oem "geos\VisualStudio\$($oemConfig.Geos)"))
-    $dllDirs.Add((Join-Path $oem "gd\build\win32\gd\$($oemConfig.Gd)"))
-    $dllDirs.Add((Join-Path $oem "jsoncpp\lib64\$($oemConfig.Json)"))
     $dllDirs.Add($fdoBin)
 
     $existing = @($dllDirs | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
