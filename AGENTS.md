@@ -582,6 +582,11 @@ filter and expression grammars, `Geometry.vcproj`/`.vcxproj` for FGF). So:
   MapGuide ones: `mapguide_dbg_setup.bat`/`mapguide_rel_setup.bat` write `mapguide_40_revision.txt`
   into `%CD%` and `mapguide_dbg.bat`/`mapguide_rel.bat` read it back from `%CD%`, so those four must be
   run from the repository root or the version stamping silently uses the wrong file (or none).
+- MapGuide uses GEOS through its **C API only**: `<geos_c.h>` from `MgDev\Oem\geos\capi`, the C API
+  library (`GEOS.lib`/`GEOSd.lib`). Do not include GEOS C++ headers (`<geos/...>`). On Windows the C API
+  is compiled into `GEOS.dll`/`GEOSd.dll` by `Oem\geos\VisualStudio\GEOS.vcxproj`, which must keep its
+  `capi\geos_c.cpp` and `capi\geos_ts_c.cpp` source files or the DLL exports none of the `GEOS*`
+  functions and `Common\Geometry` stops linking.
 - Platform initialization is split in the FDO sources and must stay split: GCC builds run
   `__attribute__((constructor))` hooks, Windows uses `DllMain`, and the two live in opposite arms of
   `#ifndef _WIN32`/`#else` in `Fdo.cpp`, `GeometryDll.cpp` and the GenericRdbms providers.

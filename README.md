@@ -27,6 +27,12 @@ Currently targets:
        * `https://svn.osgeo.org/mapguide/trunk/Installer` -> `Installer`
        * `https://svn.osgeo.org/mapguide/branches/4.0/MgDev` -> `MgDev`
 
+MapGuide uses the bundled GEOS (`MgDev\Oem\geos`) through its C API only (`capi\geos_c.h` and the
+C API library). The Windows build compiles the C API into `GEOS.dll`/`GEOSd.dll` through
+`MgDev\Oem\geos\VisualStudio\GEOS.vcxproj`, which must keep its `..\capi\geos_c.cpp` and
+`..\capi\geos_ts_c.cpp` sources: without them the DLL exports no `GEOS*` functions and `MgGeometry`
+fails to link.
+
 ## FDO Thirdparty Libraries setup
 
 This environment is expecting to build FDO with MySQL, PostgreSQL and Oracle provider support.
