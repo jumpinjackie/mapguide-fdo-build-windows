@@ -140,6 +140,11 @@ must **not** mention files the other one owns:
   test and leak totals — is a claim about the change rather than a file, and is always welcome in the
   message. Take the subject and body conventions from that history's own recent messages (`svn log` for
   the working copy), including how tickets are cited (`#<ticket>`, `Fixes #<ticket>`).
+- **Every change under `fdo-dbg/`, `fdo-rel/`, `MgDev/`, `Installer/` or `MgInstantSetup/` ends with
+  its SVN commit message.** The final response of the task must include a ready-to-paste commit
+  message for that working copy, whether or not the user asked for one — the user commits, the agent
+  never does. Write it after the last edit and validation run, from `svn diff --summarize` in the
+  working copy root, covering every path it lists and nothing else.
 
 ## Requirements
 
@@ -749,6 +754,9 @@ An explicit instruction in the task overrides the line for that task only; say w
 - **Locking or ownership changes** — reproduce the failure first, and show the affected suite green
   afterwards. A lock or a back-pointer that only exists for one platform cannot be signed off by
   reading the diff.
+- **SVN working-copy changes** — leave the change uncommitted and end the task with a ready-to-paste
+  SVN commit message for the changed working copy, as
+  [Commit messages: one scope per repository](#commit-messages-one-scope-per-repository) requires.
 
 ## Known issues
 
